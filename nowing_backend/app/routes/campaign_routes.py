@@ -609,6 +609,10 @@ async def create_campaign_route(
             campaign, runs_count=0
         )
     await session.commit()
+    # Reload — ``updated_at`` (server_onupdate) bị expire sau UPDATE khi
+    # launch_schedule set scalars; sync access trong _build_campaign_response
+    # sẽ MissingGreenlet nếu không refresh (precedent PATCH/launch cùng file).
+    await session.refresh(campaign)
     return await campaign_service.campaign_to_response(session, campaign)
 
 
