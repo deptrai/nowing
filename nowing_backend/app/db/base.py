@@ -192,6 +192,14 @@ async def create_db_and_tables():
             Exception
         ) as exc:  # zero publication setup failure; log warning and proceed
             logger.warning("[startup] ensure_publication encountered error: %s", exc)
+        from app.db.rls import ensure_rls
+
+        try:
+            await conn.run_sync(ensure_rls)
+        except (
+            Exception
+        ) as exc:  # RLS ensure failure; log warning and proceed (migrations own it)
+            logger.warning("[startup] ensure_rls encountered error: %s", exc)
     await setup_indexes()
 
 

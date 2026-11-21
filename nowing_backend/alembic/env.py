@@ -129,6 +129,12 @@ def _fast_forward_fresh_db(connection: Connection) -> bool:
 
     ensure_publication(connection)
 
+    # Raw-SQL RLS migrations never replay on the create_all path, so the
+    # canonical policies are applied here instead (idempotent).
+    from app.db.rls import ensure_rls
+
+    ensure_rls(connection)
+
     _stamp_head(connection, ScriptDirectory.from_config(config))
     return True
 
@@ -186,6 +192,12 @@ def _adopt_bootstrapped_schema(connection: Connection) -> bool:
         current,
         script.get_current_head(),
     )
+    # Same gap as the fresh-DB path: RLS migrations were skipped, so
+    # reapply the canonical policies before stamping.
+    from app.db.rls import ensure_rls
+
+    ensure_rls(connection)
+
     _stamp_head(connection, script)
     return True
 
