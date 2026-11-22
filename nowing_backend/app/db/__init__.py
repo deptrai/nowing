@@ -112,12 +112,18 @@ from app.models.bulk_ops import (
     BulkOpJobStatus,
     IdempotencyKey,
 )
+from app.models.campaigns import (
+    CampaignLead,
+    CampaignRun,
+    LeadCampaign,
+)
 from app.models.chat import (
     ChatComment,
     ChatCommentMention,
     ChatSessionState,
     ExternalChatAccount,
     ExternalChatBinding,
+    ExternalChatEntitlement,
     ExternalChatInboundEvent,
     InboundEmailEvent,
     NewChatMessage,
@@ -166,11 +172,6 @@ from app.models.leads import (
     VerifiedContact,
     ZaloConnection,
     ZaloMessageLog,
-)
-from app.models.campaigns import (
-    CampaignLead,
-    CampaignRun,
-    LeadCampaign,
 )
 from app.models.memory import (
     AgentActionLog,
@@ -325,6 +326,7 @@ __all__ = [
     "ExternalChatAccountMode",
     "ExternalChatBinding",
     "ExternalChatBindingState",
+    "ExternalChatEntitlement",
     "ExternalChatEventKind",
     "ExternalChatEventStatus",
     "ExternalChatHealthStatus",

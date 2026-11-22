@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import config
@@ -27,14 +28,15 @@ from app.db import (
     Workspace,
     async_session_maker,
 )
+from app.db.tenant_scope import set_tenant_scope
 from app.gateway.agent_invoke import call_agent_for_gateway
 from app.gateway.base.commands import command_name
 from app.gateway.bindings import get_or_create_thread_for_binding
+from app.gateway.dm_provision import provision_dm_user
 from app.gateway.registry import resolve_platform_bundle
-from app.tenant_context import set_request_tenant_context
-from app.db.tenant_scope import set_tenant_scope
 from app.observability.metrics import record_gateway_inbox_processed
 from app.services.inbound_debounce_service import InboundDebounceService
+from app.tenant_context import set_request_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +151,61 @@ async def _mark_failed(
             .values(status=ExternalChatEventStatus.FAILED, last_error=error)
         )
         await session.commit()
+
+
+_DM_PROVISION_WELCOME = (
+    "\U0001f44b Welcome! You can now chat with Hermes — "
+    "send any question about a token or project.\n\n"
+    "⚠️ AI analysis is for research only — not financial advice."
+)
+
+
+def _start_args(text: str | None) -> str:
+    """Argument portion of a /start command ("" when bare)."""
+    parts = (text or "").split(maxsplit=1)
+    return parts[1].strip() if len(parts) > 1 else ""
+
+
+def _should_auto_provision_dm(account: ExternalChatAccount, parsed) -> bool:
+    """True when this inbound event may trigger DM auto-provisioning.
+
+    Deliberately narrow: BYO (non-system) telegram accounts, direct chats,
+    genuine ``message`` events carrying text — edited/system/callback/media
+    events never create accounts.
+    """
+    return (
+        config.HERMES_DM_AUTO_PROVISION
+        and account.platform == ExternalChatPlatform.TELEGRAM
+        and not account.is_system_account
+        and parsed.event_kind == "message"
+        and parsed.external_peer_kind == ExternalChatPeerKind.DIRECT.value
+        and bool(parsed.external_peer_id)
+        and bool(parsed.text and parsed.text.strip())
+    )
+
+
+async def _try_provision_dm_user(
+    session: AsyncSession,
+    account: ExternalChatAccount,
+    parsed,
+) -> ExternalChatBinding | None:
+    """Race-safe DM auto-provision.
+
+    Returns the (new or re-resolved) binding, or ``None`` when the peer
+    already has any binding row for this account — revoked/pending rows
+    must not be silently replaced. Concurrent first-DM events race on the
+    unique ``(account_id, external_peer_id)`` partial index: the loser hits
+    :class:`IntegrityError` at flush inside a savepoint and re-resolves the
+    winner's committed binding.
+    """
+    try:
+        async with session.begin_nested():
+            binding = await provision_dm_user(
+                session, account, parsed.external_peer_id, parsed=parsed
+            )
+    except IntegrityError:
+        binding = await _resolve_binding_for_event(session, account, parsed)
+    return binding
 
 
 async def _resolve_binding_for_event(
@@ -392,6 +449,33 @@ async def _dispatch_inbound_event(
 
         cmd = command_name(parsed.text)
         if cmd == "/start":
+            # Bare /start on an unbound BYO-telegram DM auto-provisions
+            # instead of answering with pairing instructions; a /start
+            # carrying a code keeps the pairing intent and redeems it.
+            if (
+                binding is None
+                and not _start_args(parsed.text)
+                and _should_auto_provision_dm(account, parsed)
+            ):
+                provisioned = await _try_provision_dm_user(
+                    session, account, parsed
+                )
+                if provisioned is not None:
+                    try:
+                        await adapter.send_message(
+                            external_peer_id=parsed.external_peer_id,
+                            text=_DM_PROVISION_WELCOME,
+                        )
+                    except Exception:  # welcome is best-effort; binding stands
+                        logger.exception(
+                            "Failed to send DM provision welcome to %s",
+                            parsed.external_peer_id,
+                        )
+                    event.external_chat_binding_id = provisioned.id
+                    event.status = ExternalChatEventStatus.PROCESSED
+                    event.last_error = None
+                    await session.commit()
+                    return
             handled = await bundle.commands.handle_start_command(
                 session=session, adapter=adapter, event=parsed
             )
@@ -437,15 +521,20 @@ async def _dispatch_inbound_event(
                 session.add(binding)
                 await session.flush()
             else:
-                await bundle.commands.send_unbound_onboarding(
-                    adapter=adapter,
-                    event=parsed,
-                    dashboard_url=_dashboard_url(),
-                )
-                event.status = ExternalChatEventStatus.IGNORED
-                event.last_error = "unbound_chat"
-                await session.commit()
-                return
+                if _should_auto_provision_dm(account, parsed):
+                    binding = await _try_provision_dm_user(
+                        session, account, parsed
+                    )
+                if binding is None:
+                    await bundle.commands.send_unbound_onboarding(
+                        adapter=adapter,
+                        event=parsed,
+                        dashboard_url=_dashboard_url(),
+                    )
+                    event.status = ExternalChatEventStatus.IGNORED
+                    event.last_error = "unbound_chat"
+                    await session.commit()
+                    return
 
         event.external_chat_binding_id = binding.id
 
