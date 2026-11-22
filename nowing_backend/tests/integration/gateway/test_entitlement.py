@@ -34,6 +34,7 @@ from app.gateway.entitlement import (
     daily_allowance_for_tier,
     ensure_entitlement,
     refresh_tier_if_stale,
+    refund_consume,
 )
 from app.gateway.hermes_seed import SeedUnavailable
 from app.gateway.inbox_processor import _should_auto_provision_dm
@@ -96,12 +97,16 @@ async def _reload_entitlement(db_session, ent_id: int) -> ExternalChatEntitlemen
     # populate_existing: entitlement rows are mutated by raw UPDATE ...
     # RETURNING statements that bypass the ORM identity map.
     return (
-        await db_session.execute(
-            select(ExternalChatEntitlement)
-            .where(ExternalChatEntitlement.id == ent_id)
-            .execution_options(populate_existing=True)
+        (
+            await db_session.execute(
+                select(ExternalChatEntitlement)
+                .where(ExternalChatEntitlement.id == ent_id)
+                .execution_options(populate_existing=True)
+            )
         )
-    ).scalars().one()
+        .scalars()
+        .one()
+    )
 
 
 @pytest.fixture
@@ -150,9 +155,13 @@ class TestCheckAndConsume:
         decision = await check_and_consume(db_session, binding)
         assert decision.allowed is True
         assert decision.remaining_today == FREE_ALLOWANCE - 1
+        assert decision.consume_mode == "daily"
+        assert decision.entitlement_id is not None
         seed_mock.assert_awaited_once_with(binding.external_peer_id)
 
-        ent = await _reload_entitlement(db_session, (await ensure_entitlement(db_session, binding)).id)
+        ent = await _reload_entitlement(
+            db_session, (await ensure_entitlement(db_session, binding)).id
+        )
         assert ent.tier == "FREE"
         assert ent.used_today == 1
         assert ent.daily_allowance == FREE_ALLOWANCE
@@ -216,6 +225,8 @@ class TestCheckAndConsume:
         assert decision.allowed is True
         assert decision.remaining_today == 0
         assert decision.credit_balance_micros == COST_MICROS
+        assert decision.consume_mode == "credit"
+        assert decision.entitlement_id is not None
 
         ent = await _reload_entitlement(db_session, ent.id)
         assert ent.credit_micros_balance == COST_MICROS
@@ -239,6 +250,8 @@ class TestCheckAndConsume:
         assert decision.allowed is False
         assert decision.remaining_today == 0
         assert decision.credit_balance_micros == COST_MICROS - 1
+        assert decision.consume_mode is None
+        assert decision.reason == "quota_exhausted"
 
         # Nothing written on denial.
         ent = await _reload_entitlement(db_session, ent.id)
@@ -406,6 +419,151 @@ class TestCheckAndConsume:
         assert ent.used_today == 1
 
 
+class TestRefundConsume:
+    async def test_daily_refund_restores_used_today(
+        self, db_session, byo_account, db_user, db_workspace, seed_mock
+    ):
+        seed_mock.return_value = "FREE"
+        binding = await _binding(db_session, byo_account, db_user, db_workspace)
+        ent = await _entitlement(db_session, binding)
+        ent.tier = "FREE"
+        ent.daily_allowance = FREE_ALLOWANCE
+        ent.used_today = 2
+        ent.reset_date = datetime.now(UTC).date()
+        ent.seeded_at = datetime.now(UTC)
+        await db_session.flush()
+
+        decision = await check_and_consume(db_session, binding)
+        assert decision.consume_mode == "daily"
+        assert (await _reload_entitlement(db_session, ent.id)).used_today == 3
+
+        await refund_consume(
+            db_session,
+            entitlement_id=decision.entitlement_id,
+            consume_mode=decision.consume_mode,
+            consume_date=decision.consume_date,
+        )
+        await db_session.flush()
+
+        ent = await _reload_entitlement(db_session, ent.id)
+        assert ent.used_today == 2
+        assert ent.credit_micros_balance == 0
+
+    async def test_daily_refund_never_goes_negative(
+        self, db_session, byo_account, db_user, db_workspace, seed_mock
+    ):
+        seed_mock.return_value = "FREE"
+        binding = await _binding(db_session, byo_account, db_user, db_workspace)
+        ent = await _entitlement(db_session, binding)
+        ent.tier = "FREE"
+        ent.daily_allowance = FREE_ALLOWANCE
+        ent.used_today = 0
+        ent.reset_date = datetime.now(UTC).date()
+        ent.seeded_at = datetime.now(UTC)
+        await db_session.flush()
+
+        await refund_consume(
+            db_session,
+            entitlement_id=ent.id,
+            consume_mode="daily",
+            consume_date=datetime.now(UTC).date(),
+        )
+        await db_session.flush()
+
+        assert (await _reload_entitlement(db_session, ent.id)).used_today == 0
+
+    async def test_daily_refund_after_rollover_does_not_erase_new_day(
+        self, db_session, byo_account, db_user, db_workspace, seed_mock
+    ):
+        """Consume stamped day D, midnight rollover resets the row to D+1;
+        the late refund for D's consume must NOT erase the new day's
+        counter — it only applies while reset_date still equals the
+        consume's stamped date."""
+        seed_mock.return_value = "FREE"
+        binding = await _binding(db_session, byo_account, db_user, db_workspace)
+        ent = await _entitlement(db_session, binding)
+        ent.tier = "FREE"
+        ent.daily_allowance = FREE_ALLOWANCE
+        # Post-rollover state: reset_date is today, used_today=1 is the new
+        # day's first legitimate consume.
+        ent.used_today = 1
+        ent.reset_date = datetime.now(UTC).date()
+        ent.seeded_at = datetime.now(UTC)
+        await db_session.flush()
+
+        yesterday = datetime.now(UTC).date() - timedelta(days=1)
+
+        # Stale refund for yesterday's consume → guard blocks it, no-op.
+        await refund_consume(
+            db_session,
+            entitlement_id=ent.id,
+            consume_mode="daily",
+            consume_date=yesterday,
+        )
+        await db_session.flush()
+        assert (await _reload_entitlement(db_session, ent.id)).used_today == 1
+
+        # Same-day refund for today's consume still applies.
+        await refund_consume(
+            db_session,
+            entitlement_id=ent.id,
+            consume_mode="daily",
+            consume_date=datetime.now(UTC).date(),
+        )
+        await db_session.flush()
+        assert (await _reload_entitlement(db_session, ent.id)).used_today == 0
+
+    async def test_credit_refund_restores_balance(
+        self, db_session, byo_account, db_user, db_workspace, seed_mock
+    ):
+        seed_mock.return_value = "FREE"
+        binding = await _binding(db_session, byo_account, db_user, db_workspace)
+        ent = await _entitlement(db_session, binding)
+        ent.tier = "FREE"
+        ent.daily_allowance = FREE_ALLOWANCE
+        ent.used_today = FREE_ALLOWANCE
+        ent.reset_date = datetime.now(UTC).date()
+        ent.seeded_at = datetime.now(UTC)
+        ent.credit_micros_balance = COST_MICROS * 2
+        await db_session.flush()
+
+        decision = await check_and_consume(db_session, binding)
+        assert decision.consume_mode == "credit"
+        assert (
+            await _reload_entitlement(db_session, ent.id)
+        ).credit_micros_balance == COST_MICROS
+
+        await refund_consume(
+            db_session,
+            entitlement_id=decision.entitlement_id,
+            consume_mode=decision.consume_mode,
+        )
+        await db_session.flush()
+
+        ent = await _reload_entitlement(db_session, ent.id)
+        assert ent.credit_micros_balance == COST_MICROS * 2
+        assert ent.used_today == FREE_ALLOWANCE  # daily counter untouched
+
+    async def test_unknown_mode_is_noop(
+        self, db_session, byo_account, db_user, db_workspace, seed_mock
+    ):
+        binding = await _binding(db_session, byo_account, db_user, db_workspace)
+        ent = await _entitlement(db_session, binding)
+        ent.tier = "FREE"
+        ent.daily_allowance = FREE_ALLOWANCE
+        ent.used_today = 1
+        ent.reset_date = datetime.now(UTC).date()
+        ent.seeded_at = datetime.now(UTC)
+        await db_session.flush()
+
+        await refund_consume(db_session, entitlement_id=ent.id, consume_mode="bogus")
+        await db_session.flush()
+
+        ent = await _reload_entitlement(db_session, ent.id)
+        assert ent.used_today == 1
+        assert ent.credit_micros_balance == 0
+
+
 class TestRefreshTierIfStale:
     async def test_returns_true_without_http_when_fresh(
         self, db_session, byo_account, db_user, db_workspace, seed_mock
@@ -443,28 +601,36 @@ class TestProvisionDmUser:
         assert binding.external_peer_kind == ExternalChatPeerKind.DIRECT
 
         user = (
-            await db_session.execute(
-                select(User).where(User.id == binding.user_id)
-            )
-        ).scalars().one()
+            (await db_session.execute(select(User).where(User.id == binding.user_id)))
+            .scalars()
+            .one()
+        )
         assert user.email == "tg7770001@dm.hermes.local"
         assert user.is_active is True
 
         workspace = (
-            await db_session.execute(
-                select(Workspace).where(Workspace.id == binding.workspace_id)
+            (
+                await db_session.execute(
+                    select(Workspace).where(Workspace.id == binding.workspace_id)
+                )
             )
-        ).scalars().one()
+            .scalars()
+            .one()
+        )
         assert workspace.name == "dm-7770001"
 
         membership = (
-            await db_session.execute(
-                select(WorkspaceMembership).where(
-                    WorkspaceMembership.user_id == user.id,
-                    WorkspaceMembership.workspace_id == workspace.id,
+            (
+                await db_session.execute(
+                    select(WorkspaceMembership).where(
+                        WorkspaceMembership.user_id == user.id,
+                        WorkspaceMembership.workspace_id == workspace.id,
+                    )
                 )
             )
-        ).scalars().one()
+            .scalars()
+            .one()
+        )
         assert membership.is_owner is True
 
         ent = await _reload_entitlement(
@@ -475,14 +641,15 @@ class TestProvisionDmUser:
                         ExternalChatEntitlement.binding_id == binding.id
                     )
                 )
-            ).scalars().one().id,
+            )
+            .scalars()
+            .one()
+            .id,
         )
         assert ent.tier is None
         assert ent.workspace_id == workspace.id
 
-    async def test_reuses_existing_user_for_same_peer(
-        self, db_session, byo_account
-    ):
+    async def test_reuses_existing_user_for_same_peer(self, db_session, byo_account):
         existing = User(
             id=uuid.uuid4(),
             email="tg8880002@dm.hermes.local",
@@ -520,15 +687,15 @@ class TestProvisionDmUser:
             is None
         )
 
-    async def test_provisioned_user_cannot_log_in(
-        self, db_session, byo_account
-    ):
+    async def test_provisioned_user_cannot_log_in(self, db_session, byo_account):
         binding = await provision_dm_user(
             db_session, byo_account, "7770009", parsed=None
         )
         user = (
-            await db_session.execute(select(User).where(User.id == binding.user_id))
-        ).scalars().one()
+            (await db_session.execute(select(User).where(User.id == binding.user_id)))
+            .scalars()
+            .one()
+        )
         assert user.is_verified is False
         assert user.hashed_password.startswith("!unusable:")
 
@@ -549,9 +716,7 @@ class TestFetchCredTierContract:
         monkeypatch.setattr(
             hermes_seed.httpx,
             "AsyncClient",
-            lambda *a, **kw: real_client(
-                transport=httpx.MockTransport(handler)
-            ),
+            lambda *a, **kw: real_client(transport=httpx.MockTransport(handler)),
         )
 
     @pytest.mark.parametrize(
@@ -566,9 +731,7 @@ class TestFetchCredTierContract:
         ],
     )
     async def test_malformed_payloads_fail_closed(self, monkeypatch, payload):
-        self._patch_client(
-            monkeypatch, lambda req: httpx.Response(200, json=payload)
-        )
+        self._patch_client(monkeypatch, lambda req: httpx.Response(200, json=payload))
         with pytest.raises(SeedUnavailable):
             await hermes_seed.fetch_cred_tier("123")
 
@@ -611,12 +774,8 @@ class TestShouldAutoProvisionDm:
 
     def test_rejects_empty_text(self, monkeypatch):
         monkeypatch.setattr(config, "HERMES_DM_AUTO_PROVISION", True)
-        assert not _should_auto_provision_dm(
-            self._account(), self._parsed(text="  ")
-        )
-        assert not _should_auto_provision_dm(
-            self._account(), self._parsed(text=None)
-        )
+        assert not _should_auto_provision_dm(self._account(), self._parsed(text="  "))
+        assert not _should_auto_provision_dm(self._account(), self._parsed(text=None))
 
     def test_rejects_when_flag_off(self, monkeypatch):
         monkeypatch.setattr(config, "HERMES_DM_AUTO_PROVISION", False)
@@ -687,11 +846,10 @@ class TestConcurrentConsume:
             await setup.commit()
 
         try:
+
             async def _consume():
                 async with AsyncSession(async_engine) as session:
-                    b = await session.get(
-                        ExternalChatBinding, setup_ids["binding"]
-                    )
+                    b = await session.get(ExternalChatBinding, setup_ids["binding"])
                     decision = await check_and_consume(session, b)
                     await session.commit()
                     return decision
@@ -704,8 +862,7 @@ class TestConcurrentConsume:
             async with AsyncSession(async_engine) as cleanup:
                 await cleanup.execute(
                     text(
-                        "DELETE FROM external_chat_entitlements "
-                        "WHERE binding_id = :i"
+                        "DELETE FROM external_chat_entitlements WHERE binding_id = :i"
                     ),
                     {"i": setup_ids["binding"]},
                 )
