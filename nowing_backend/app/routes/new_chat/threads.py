@@ -101,6 +101,15 @@ async def list_threads(
     Requires CHATS_READ permission.
     """
     try:
+        # RLS: seed tenant GUCs so new_chat_threads sees owner/unscoped rows.
+        await set_request_tenant_context(
+            session,
+            workspace_id=workspace_id,
+            user_id=str(auth.user_id),
+            client_id=getattr(auth.user, "client_id", None)
+            or getattr(auth.pat, "client_id", None),
+        )
+
         # Check if user is the workspace owner (for legacy thread visibility)
         workspace_query = select(Workspace).filter(Workspace.id == workspace_id)
         workspace_result = await session.execute(workspace_query)
@@ -204,6 +213,15 @@ async def search_threads(
     Requires CHATS_READ permission.
     """
     try:
+        # RLS: seed tenant GUCs so new_chat_threads sees owner/unscoped rows.
+        await set_request_tenant_context(
+            session,
+            workspace_id=workspace_id,
+            user_id=str(auth.user_id),
+            client_id=getattr(auth.user, "client_id", None)
+            or getattr(auth.pat, "client_id", None),
+        )
+
         # Check if user is the workspace owner (for legacy thread visibility)
         workspace_query = select(Workspace).filter(Workspace.id == workspace_id)
         workspace_result = await session.execute(workspace_query)
@@ -315,11 +333,14 @@ async def create_thread(
 
         # Set tenant GUCs before the insert so the 18.1 RLS WITH CHECK clause
         # on new_chat_threads allows client-scoped rows (here: unscoped/NULL).
+        # user_id covers the owner clause; client_id stays NULL for internal
+        # threads (body client_id was rejected above).
         await set_request_tenant_context(
             session,
             thread.workspace_id,
             None,
             None,
+            user_id=str(user.id),
         )
 
         await _validate_thread_project(
@@ -388,6 +409,14 @@ async def get_thread_messages(
     Requires CHATS_READ permission.
     """
     try:
+        # RLS: seed tenant GUCs so new_chat_threads sees owner/unscoped rows.
+        await set_request_tenant_context(
+            session,
+            user_id=str(auth.user_id),
+            client_id=getattr(auth.user, "client_id", None)
+            or getattr(auth.pat, "client_id", None),
+        )
+
         # Get thread first
         result = await session.execute(
             select(NewChatThread).filter(NewChatThread.id == thread_id)
@@ -399,6 +428,15 @@ async def get_thread_messages(
 
         # Check thread-level access based on visibility
         await check_thread_access(session, thread, user)
+
+        # Re-apply scope with the resolved thread so the token_usage
+        # selectinload (RLS: workspace_id) can see its rows.
+        await set_request_tenant_context(
+            session,
+            workspace_id=thread.workspace_id,
+            client_id=thread.client_id,
+            user_id=str(auth.user_id),
+        )
 
         # Get messages with their authors and token usage loaded
         messages_result = await session.execute(
@@ -470,6 +508,31 @@ async def get_thread_full(
     Requires CHATS_READ permission.
     """
     try:
+        # RLS: seed tenant GUCs so new_chat_threads sees owner/unscoped rows.
+        await set_request_tenant_context(
+            session,
+            user_id=str(auth.user_id),
+            client_id=getattr(auth.user, "client_id", None)
+            or getattr(auth.pat, "client_id", None),
+        )
+
+        # Fetch the thread shell first so we can re-apply the resolved
+        # tenant scope before the eager token_usage load (RLS: workspace_id).
+        thread = await session.get(NewChatThread, thread_id)
+
+        if not thread:
+            raise HTTPException(status_code=404, detail="Thread not found")
+
+        # Check thread-level access based on visibility
+        await check_thread_access(session, thread, user)
+
+        await set_request_tenant_context(
+            session,
+            workspace_id=thread.workspace_id,
+            client_id=thread.client_id,
+            user_id=str(auth.user_id),
+        )
+
         result = await session.execute(
             select(NewChatThread)
             .options(
@@ -539,6 +602,14 @@ async def update_thread(
     Requires CHATS_UPDATE permission.
     """
     try:
+        # RLS: seed tenant GUCs so new_chat_threads sees owner/unscoped rows.
+        await set_request_tenant_context(
+            session,
+            user_id=str(auth.user_id),
+            client_id=getattr(auth.user, "client_id", None)
+            or getattr(auth.pat, "client_id", None),
+        )
+
         result = await session.execute(
             select(NewChatThread).filter(NewChatThread.id == thread_id)
         )
@@ -567,7 +638,24 @@ async def update_thread(
 
         db_thread.updated_at = datetime.now(UTC)
 
+        # Re-apply scope with the thread's own client_id so the UPDATE's
+        # USING clause covers client-scoped rows owned by this user.
+        await set_request_tenant_context(
+            session,
+            workspace_id=db_thread.workspace_id,
+            client_id=db_thread.client_id,
+            user_id=str(auth.user_id),
+        )
+
         await session.commit()
+        # set_config(is_local=true) dies with the transaction — re-seed
+        # before refresh or a client-scoped thread becomes invisible.
+        await set_request_tenant_context(
+            session,
+            workspace_id=db_thread.workspace_id,
+            client_id=db_thread.client_id,
+            user_id=str(auth.user_id),
+        )
         await session.refresh(db_thread)
         return db_thread
 
@@ -612,9 +700,17 @@ async def delete_thread(
     - PRIVATE threads: Only the creator can delete
     - SEARCH_SPACE threads: Any member with CHATS_DELETE permission can delete
 
-    Requires CHATS_DELETE permission.
+    Requires CHATS_UPDATE permission.
     """
     try:
+        # RLS: seed tenant GUCs so new_chat_threads sees owner/unscoped rows.
+        await set_request_tenant_context(
+            session,
+            user_id=str(auth.user_id),
+            client_id=getattr(auth.user, "client_id", None)
+            or getattr(auth.pat, "client_id", None),
+        )
+
         result = await session.execute(
             select(NewChatThread).filter(NewChatThread.id == thread_id)
         )
@@ -635,6 +731,15 @@ async def delete_thread(
                 user,
                 require_ownership=(db_thread.created_by_id is not None),
             )
+
+        # Re-apply scope with the thread's own client_id so the DELETE's
+        # USING clause covers client-scoped rows owned by this user.
+        await set_request_tenant_context(
+            session,
+            workspace_id=db_thread.workspace_id,
+            client_id=db_thread.client_id,
+            user_id=str(auth.user_id),
+        )
 
         await session.delete(db_thread)
         await session.commit()
@@ -688,6 +793,14 @@ async def update_thread_visibility(
     Requires CHATS_UPDATE permission.
     """
     try:
+        # RLS: seed tenant GUCs so new_chat_threads sees owner/unscoped rows.
+        await set_request_tenant_context(
+            session,
+            user_id=str(auth.user_id),
+            client_id=getattr(auth.user, "client_id", None)
+            or getattr(auth.pat, "client_id", None),
+        )
+
         result = await session.execute(
             select(NewChatThread).filter(NewChatThread.id == thread_id)
         )
@@ -703,7 +816,24 @@ async def update_thread_visibility(
         db_thread.visibility = visibility_update.visibility
         db_thread.updated_at = datetime.now(UTC)
 
+        # Re-apply scope with the thread's own client_id so the UPDATE's
+        # USING clause covers client-scoped rows owned by this user.
+        await set_request_tenant_context(
+            session,
+            workspace_id=db_thread.workspace_id,
+            client_id=db_thread.client_id,
+            user_id=str(auth.user_id),
+        )
+
         await session.commit()
+        # set_config(is_local=true) dies with the transaction — re-seed
+        # before refresh or a client-scoped thread becomes invisible.
+        await set_request_tenant_context(
+            session,
+            workspace_id=db_thread.workspace_id,
+            client_id=db_thread.client_id,
+            user_id=str(auth.user_id),
+        )
         await session.refresh(db_thread)
         return db_thread
 

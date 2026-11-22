@@ -37,6 +37,7 @@ from app.db import (
     get_async_session,
 )
 from app.dependencies.auth import RequirePermissionFromEntity
+from app.tenant_context import set_request_tenant_context
 from app.users import get_auth_context
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,16 @@ async def list_thread_actions(
     """
 
     _flag_guard()
+
+    # RLS: AgentActionLog is not RLS-gated and the dep covers the
+    # thread lookup — set the request's user scope as insurance for any
+    # downstream session use.
+    await set_request_tenant_context(
+        session,
+        user_id=str(auth.user_id),
+        client_id=getattr(auth.user, "client_id", None)
+        or getattr(auth.pat, "client_id", None),
+    )
 
     total_stmt = select(func.count(AgentActionLog.id)).where(
         AgentActionLog.thread_id == thread_id

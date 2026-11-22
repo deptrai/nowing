@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.context import AuthContext
 from app.db import WorkspaceMembership, get_async_session
+from app.tenant_context import set_request_tenant_context
 from app.users import get_auth_context
 from app.utils.rbac import check_permission, check_workspace_access, enforce_pat_scope
 
@@ -183,6 +184,17 @@ class RequirePermissionFromEntity:
                 detail=f"Invalid {self.id_param}: must be an integer",
             ) from None
 
+        # RLS: seed tenant GUCs so the entity SELECT (NewChatThread,
+        # ResearchThread, ...) sees owner/unscoped rows when
+        # DB_RLS_ENFORCE is on. User has no client_id column; PAT-auth
+        # requests carry it on auth.pat.
+        await set_request_tenant_context(
+            session,
+            user_id=str(auth.user_id),
+            client_id=getattr(auth.user, "client_id", None)
+            or getattr(auth.pat, "client_id", None),
+        )
+
         model_cls = _get_model_class(self.model_name)
         result = await session.execute(
             select(model_cls).where(model_cls.id == entity_id)
@@ -244,6 +256,17 @@ class RequireWorkspaceAccessFromEntity:
                 status_code=400,
                 detail=f"Invalid {self.id_param}: must be an integer",
             ) from None
+
+        # RLS: seed tenant GUCs so the entity SELECT (NewChatThread,
+        # ResearchThread, ...) sees owner/unscoped rows when
+        # DB_RLS_ENFORCE is on. User has no client_id column; PAT-auth
+        # requests carry it on auth.pat.
+        await set_request_tenant_context(
+            session,
+            user_id=str(auth.user_id),
+            client_id=getattr(auth.user, "client_id", None)
+            or getattr(auth.pat, "client_id", None),
+        )
 
         model_cls = _get_model_class(self.model_name)
         result = await session.execute(

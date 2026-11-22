@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import case, func
+from sqlalchemy import case, func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import (
@@ -36,6 +36,19 @@ class AdminTelemetryService(
 
     def __init__(self, session: AsyncSession | None):
         self.session = session
+
+    async def _mark_internal_service(self) -> None:
+        """Mark this transaction as internal-service for RLS bypass.
+
+        Superadmin telemetry aggregates ``token_usage`` across workspaces;
+        the ``token_usage`` internal-service policy (migration 255) opens
+        reads for ``app.internal_service = 'true'``. No-op when the service
+        was built without a session (probe usages never reach TokenUsage).
+        """
+        if self.session is not None:
+            await self.session.execute(
+                text("SELECT set_config('app.internal_service', 'true', true)")
+            )
 
     def _cutoff(self, window_hours: int) -> datetime:
         """Return the earliest inclusive timestamp for the window.

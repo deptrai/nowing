@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.db import ResearchThread
 from app.schemas.memory import MemorySearchHit
@@ -41,6 +41,11 @@ async def continue_research(
     ctx: ActionContext, params: dict[str, Any]
 ) -> dict[str, Any]:
     """Recall a research thread's memories + prior citations for the step output."""
+    # Internal automation worker: research_threads / memories / new_chat_threads
+    # are client-isolated; mark internal-service so cross-client recall works.
+    await ctx.session.execute(
+        text("SELECT set_config('app.internal_service', 'true', true)")
+    )
     if ctx.schema_version == _LEGACY_SCHEMA_VERSION:
         parsed = _LegacyContinueResearchActionParams.model_validate(params)
         top_k = parsed.top_k

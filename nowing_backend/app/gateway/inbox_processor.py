@@ -31,6 +31,8 @@ from app.gateway.agent_invoke import call_agent_for_gateway
 from app.gateway.base.commands import command_name
 from app.gateway.bindings import get_or_create_thread_for_binding
 from app.gateway.registry import resolve_platform_bundle
+from app.tenant_context import set_request_tenant_context
+from app.db.tenant_scope import set_tenant_scope
 from app.observability.metrics import record_gateway_inbox_processed
 from app.services.inbound_debounce_service import InboundDebounceService
 
@@ -446,6 +448,20 @@ async def _dispatch_inbound_event(
                 return
 
         event.external_chat_binding_id = binding.id
+
+        # Seed tenant GUCs for the rest of dispatch (NewChatThread lookups).
+        # set_tenant_scope re-seeds every later transaction (commits reset
+        # transaction-local GUCs); set_request_tenant_context covers the
+        # current transaction immediately.
+        set_tenant_scope(
+            workspace_id=binding.workspace_id,
+            current_user_id=str(binding.user_id),
+        )
+        await set_request_tenant_context(
+            session,
+            workspace_id=binding.workspace_id,
+            user_id=str(binding.user_id),
+        )
 
         # Story 24.7: Interrupt active outreach sequences for this Telegram peer.
         if binding and parsed.event_kind == "message":

@@ -26,6 +26,7 @@ from app.dependencies.auth import RequirePermission
 from app.schemas.memory import MemorySearchHit, ResearchThreadContext
 from app.services.memory.search import MemoryHybridSearch
 from app.services.memory.thread_citations import collect_thread_citations
+from app.tenant_context import set_request_tenant_context
 from app.services.memory.vector import (
     VectorValidationError,
     validate_single_embedding_result,
@@ -69,6 +70,17 @@ async def get_research_thread_context(
         )
     ),
 ) -> ResearchThreadContext:
+    # RLS: research_threads read is client/owner-gated. Seed the
+    # request's workspace + user scope before the thread select;
+    # workspace_id is already validated by the permission dep.
+    await set_request_tenant_context(
+        session,
+        workspace_id=workspace_id,
+        user_id=str(auth.user_id),
+        client_id=getattr(auth.user, "client_id", None)
+        or getattr(auth.pat, "client_id", None),
+    )
+
     # Load by id AND workspace_id so a thread from another workspace is not
     # reachable (AC-4 isolation). No implicit creation on miss (AC-2).
     thread = await session.scalar(
@@ -79,6 +91,15 @@ async def get_research_thread_context(
     )
     if thread is None:
         raise HTTPException(status_code=404, detail="Research thread not found")
+
+    # RLS: memories below need the thread's real workspace + client
+    # scope, not the caller's.
+    await set_request_tenant_context(
+        session,
+        workspace_id=thread.workspace_id,
+        client_id=thread.client_id,
+        user_id=str(auth.user_id),
+    )
 
     # Same recall path as POST /memories/search (AC-3): embed only a non-empty
     # query; an empty query falls back to recency ordering inside the search.

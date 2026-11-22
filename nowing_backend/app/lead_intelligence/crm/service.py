@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.context import AuthContext
@@ -20,6 +20,7 @@ from app.db import (
     OutcomeEvent,
     Permission,
 )
+from app.db.tenant_scope import set_tenant_scope
 from app.lead_intelligence.crm.field_mapping import get_field_mapping
 from app.lead_intelligence.crm.oauth import (
     build_auth_url,
@@ -34,9 +35,36 @@ from app.lead_intelligence.crm.providers import (
 from app.lead_intelligence.crm.schemas import CrmConversionLogInput
 from app.services.memory.repository import MemoryRepository
 from app.services.pii.redact import redact_pii
+from app.tenant_context import set_request_tenant_context
 from app.utils.rbac import check_permission
 
 SUPPORTED_PROVIDERS = {"salesforce", "hubspot", "pipedrive"}
+
+
+async def _set_outcome_tenant_context(
+    session: AsyncSession,
+    workspace_id: int,
+    client_id: str | None = None,
+    user_id: str | None = None,
+) -> None:
+    """Seed tenant GUCs for outcome_events RLS.
+
+    The policy reads ``app.current_workspace_id`` (not ``app.workspace_id``),
+    so ``set_request_tenant_context`` alone is insufficient: the ContextVar
+    scope covers transactions begun after this call, while the explicit
+    ``set_config`` covers an already-open transaction.
+    """
+    set_tenant_scope(current_workspace_id=workspace_id)
+    await set_request_tenant_context(
+        session,
+        workspace_id=workspace_id,
+        client_id=client_id,
+        user_id=user_id,
+    )
+    await session.execute(
+        text("SELECT set_config('app.current_workspace_id', :v, true)"),
+        {"v": str(workspace_id)},
+    )
 
 
 @dataclass
@@ -390,6 +418,12 @@ class CrmSyncService:
         await check_permission(self.session, auth, workspace_id, Permission.CRM_WRITE)
 
         lead = await self._get_lead(workspace_id, conversion_data.lead_id)
+        await _set_outcome_tenant_context(
+            self.session,
+            workspace_id=workspace_id,
+            client_id=str(lead.client_id) if lead.client_id else None,
+            user_id=str(auth.user_id) if auth.user_id else None,
+        )
 
         outcome_event = OutcomeEvent(
             workspace_id=workspace_id,
@@ -442,6 +476,11 @@ class CrmSyncService:
     ) -> list[OutcomeEvent]:
         """List conversion outcome events for a workspace (Story 27.5)."""
         await check_permission(self.session, auth, workspace_id, Permission.CRM_READ)
+        await _set_outcome_tenant_context(
+            self.session,
+            workspace_id=workspace_id,
+            user_id=str(auth.user_id) if auth.user_id else None,
+        )
 
         stmt = (
             select(OutcomeEvent)

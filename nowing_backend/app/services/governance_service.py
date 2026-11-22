@@ -49,6 +49,7 @@ from app.schemas.governance import (
 )
 from app.services.bulk_ops_service import BulkOpsService
 from app.services.memory.erasure_service import MemoryErasureService
+from app.tenant_context import set_request_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -593,6 +594,7 @@ class GovernanceService:
     ) -> RightToDeleteResponse:
         """Single memory delete via MemoryErasureService."""
         svc = MemoryErasureService(self.session)
+        await set_request_tenant_context(self.session, memory_id=payload.memory_id)
         memory = await self.session.get(Memory, payload.memory_id)
         if not memory or memory.workspace_id != workspace_id:
             raise HTTPException(status_code=404, detail="Memory not found")
@@ -623,6 +625,9 @@ class GovernanceService:
         actor_id: UUID | None,
     ) -> RightToDeleteResponse:
         """Bulk right-to-delete via BulkOpsService (AC-4)."""
+        await self.session.execute(
+            text("SELECT set_config('app.internal_service', 'true', true)")
+        )
         filters: list[FilterClause] = [
             FilterClause(field="workspace_id", operator="eq", value=workspace_id),
         ]

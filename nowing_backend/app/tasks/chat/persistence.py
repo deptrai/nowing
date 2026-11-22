@@ -206,6 +206,9 @@ async def persist_user_turn(
     confidence gate, an ``"intent"`` key is injected into the row's
     ``platform_metadata`` (a copy — the caller's dict is never mutated).
     """
+    from app.db.tenant_scope import mark_internal_service
+
+    mark_internal_service()
     if not turn_id:
         # Defensive: turn_id is always populated by the streaming path
         # before this helper is called. If it isn't, we cannot be

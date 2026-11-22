@@ -177,6 +177,9 @@ class WebsetsImportService:
         session_factory: Any = None,
     ) -> dict[str, Any]:
         """Fetch all ready/verified items from ChainLens webset and ingest into Nowing."""
+        from app.db.tenant_scope import mark_internal_service
+
+        mark_internal_service()
         maker = session_factory or async_session_maker
         async with maker() as session:
             stmt = select(WebsetCampaign).where(

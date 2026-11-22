@@ -34,6 +34,9 @@ BATCH_SIZE = 100
 
 
 async def _execute_bulk_op(job_id_str: str) -> None:
+    from app.db.tenant_scope import mark_internal_service
+
+    mark_internal_service()
     session_maker = get_celery_session_maker()
     async with session_maker() as session:
         job_uuid = uuid.UUID(job_id_str)

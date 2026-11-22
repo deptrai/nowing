@@ -290,6 +290,13 @@ async def cancel_active_turn(
 ):
     user = auth.user
     """Signal cancellation for the currently running turn on ``thread_id``."""
+    # RLS: seed tenant GUCs so new_chat_threads sees owner/unscoped rows.
+    await set_request_tenant_context(
+        session,
+        user_id=str(auth.user_id),
+        client_id=getattr(auth.user, "client_id", None)
+        or getattr(auth.pat, "client_id", None),
+    )
     result = await session.execute(
         select(NewChatThread).filter(NewChatThread.id == thread_id)
     )
@@ -342,6 +349,13 @@ async def get_turn_status(
     ),
 ):
     user = auth.user
+    # RLS: seed tenant GUCs so new_chat_threads sees owner/unscoped rows.
+    await set_request_tenant_context(
+        session,
+        user_id=str(auth.user_id),
+        client_id=getattr(auth.user, "client_id", None)
+        or getattr(auth.pat, "client_id", None),
+    )
     result = await session.execute(
         select(NewChatThread).filter(NewChatThread.id == thread_id)
     )

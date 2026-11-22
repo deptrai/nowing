@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.automations.persistence.enums.run_status import RunStatus
@@ -111,6 +111,11 @@ async def resolve_research_thread_id(
 
     from app.db import ResearchThread
 
+    # Internal automation dispatch: research_threads is client-isolated and we
+    # only have workspace_id (which its policy ignores), so mark internal-service.
+    await session.execute(
+        text("SELECT set_config('app.internal_service', 'true', true)")
+    )
     exists = await session.scalar(
         select(ResearchThread.id).where(
             ResearchThread.id == thread_id,
