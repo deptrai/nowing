@@ -58,6 +58,7 @@ from app.routes.auth_routes import (
 )
 from app.routes.chainlens_internal import router as chainlens_internal_router
 from app.routes.dsh import dsh_internal_router, dsh_public_router
+from app.routes.hermes_internal import router as hermes_internal_router
 from app.routes.hybrid_llm_routes import (
     hybrid_internal_router,
     hybrid_public_router,
@@ -520,6 +521,9 @@ app.include_router(anonymous_chat_router)
 # Internal chainlens-research callbacks are mounted at /v1 per the
 # cross-project contract (Epic 47 / Story 20.4).
 app.include_router(chainlens_internal_router, prefix="/v1")
+
+# Internal Hermes DM-quota read for drew's miniapp (Story 6.4).
+app.include_router(hermes_internal_router, prefix="/v1")
 
 # Self-hosted instances route deep-research calls through Nowing Cloud.
 app.include_router(self_host_research_router, prefix="/v1")
