@@ -43,6 +43,16 @@ class EntitlementDecision:
     remaining_today: int
     credit_balance_micros: int
     reason: str | None = None
+    # Which ledger was debited on an allowed decision ("daily"/"credit"),
+    # None on denials — refund_consume uses it to restore symmetrically.
+    consume_mode: str | None = None
+    # The entitlement row the decision ran against; refund_consume targets
+    # it directly instead of re-resolving the binding.
+    entitlement_id: int | None = None
+    # The ``reset_date`` stamped by a daily consume — refund_consume only
+    # refunds when the row still carries it, so a refund arriving after a
+    # midnight rollover cannot erase the new day's counter.
+    consume_date: date | None = None
 
 
 def _utc_today() -> date:
@@ -120,7 +130,9 @@ async def refresh_tier_if_stale(
         and seeded_at is not None
         # A seeded_at in the future yields a negative age — counts as stale,
         # never fresh (clock skew must not pin the tier).
-        and 0 <= (now - seeded_at).total_seconds() < config.HERMES_TIER_CACHE_TTL_SECONDS
+        and 0
+        <= (now - seeded_at).total_seconds()
+        < config.HERMES_TIER_CACHE_TTL_SECONDS
     ):
         return True
 
@@ -177,6 +189,7 @@ async def check_and_consume(
             ),
             credit_balance_micros=entitlement.credit_micros_balance,
             reason="binding_inactive",
+            entitlement_id=entitlement.id,
         )
 
     tg_user_id = binding.external_peer_id or ""
@@ -188,6 +201,7 @@ async def check_and_consume(
             ),
             credit_balance_micros=entitlement.credit_micros_balance,
             reason="missing_peer",
+            entitlement_id=entitlement.id,
         )
     if not await refresh_tier_if_stale(session, entitlement, tg_user_id):
         return EntitlementDecision(
@@ -195,6 +209,7 @@ async def check_and_consume(
             remaining_today=0,
             credit_balance_micros=await _credit_balance(session, entitlement.id),
             reason="seed_unavailable",
+            entitlement_id=entitlement.id,
         )
 
     today = _utc_today()
@@ -235,6 +250,9 @@ async def check_and_consume(
             allowed=True,
             remaining_today=max(0, int(daily_allowance) - int(used_today)),
             credit_balance_micros=int(credit_balance),
+            consume_mode="daily",
+            entitlement_id=entitlement.id,
+            consume_date=today,
         )
 
     # Daily allowance exhausted — try the credit wallet.
@@ -258,6 +276,8 @@ async def check_and_consume(
             allowed=True,
             remaining_today=0,
             credit_balance_micros=int(row[0]),
+            consume_mode="credit",
+            entitlement_id=entitlement.id,
         )
 
     return EntitlementDecision(
@@ -265,4 +285,63 @@ async def check_and_consume(
         remaining_today=0,
         credit_balance_micros=await _credit_balance(session, entitlement.id),
         reason="quota_exhausted",
+        entitlement_id=entitlement.id,
     )
+
+
+async def refund_consume(
+    session: AsyncSession,
+    *,
+    entitlement_id: int,
+    consume_mode: str,
+    consume_date: date | None = None,
+) -> None:
+    """Restore one message slot consumed by :func:`check_and_consume`.
+
+    Called when the agent call fails after a reservation was taken. The
+    UPDATEs mirror the consume statements symmetrically; ``GREATEST`` keeps
+    ``used_today`` from going negative if the row drifted between consume
+    and refund. A ``daily`` refund only applies when the row's
+    ``reset_date`` still equals the consume's stamped date — after a
+    midnight rollover decrementing would erase the new day's legitimate
+    consumes. Unknown ``consume_mode`` is a no-op.
+    """
+    await _mark_internal(session)
+    if consume_mode == "daily":
+        if consume_date is None:
+            logger.warning(
+                "refund_consume: daily refund for entitlement %s has no "
+                "consume_date — refusing to guess the day",
+                entitlement_id,
+            )
+            return
+        await session.execute(
+            text(
+                """
+                UPDATE external_chat_entitlements
+                SET used_today = GREATEST(used_today - 1, 0),
+                    updated_at = (now() AT TIME ZONE 'utc')
+                WHERE id = :id
+                  AND reset_date = :consume_date
+                """
+            ),
+            {"id": entitlement_id, "consume_date": consume_date},
+        )
+    elif consume_mode == "credit":
+        await session.execute(
+            text(
+                """
+                UPDATE external_chat_entitlements
+                SET credit_micros_balance = credit_micros_balance + :cost,
+                    updated_at = (now() AT TIME ZONE 'utc')
+                WHERE id = :id
+                """
+            ),
+            {"id": entitlement_id, "cost": config.DM_MESSAGE_COST_MICROS},
+        )
+    else:
+        logger.warning(
+            "refund_consume: unknown consume_mode %r for entitlement %s",
+            consume_mode,
+            entitlement_id,
+        )

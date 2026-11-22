@@ -33,6 +33,7 @@ from app.gateway.agent_invoke import call_agent_for_gateway
 from app.gateway.base.commands import command_name
 from app.gateway.bindings import get_or_create_thread_for_binding
 from app.gateway.dm_provision import provision_dm_user
+from app.gateway.entitlement import check_and_consume, refund_consume
 from app.gateway.registry import resolve_platform_bundle
 from app.observability.metrics import record_gateway_inbox_processed
 from app.services.inbound_debounce_service import InboundDebounceService
@@ -124,7 +125,9 @@ async def process_inbound_event(
             raise
         await _mark_failed(inbox_id, str(exc), session_maker)
         raise
-    except Exception as exc:  # webhook delivery/processing error; mark event failed and re-raise
+    except (
+        Exception
+    ) as exc:  # webhook delivery/processing error; mark event failed and re-raise
         await _mark_failed(inbox_id, str(exc), session_maker)
         raise
 
@@ -181,6 +184,25 @@ def _should_auto_provision_dm(account: ExternalChatAccount, parsed) -> bool:
         and parsed.external_peer_kind == ExternalChatPeerKind.DIRECT.value
         and bool(parsed.external_peer_id)
         and bool(parsed.text and parsed.text.strip())
+    )
+
+
+def _should_gate_dm_message(account: ExternalChatAccount, parsed) -> bool:
+    """True when this inbound event must pass the DM usage gate.
+
+    Same narrow scope as :func:`_should_auto_provision_dm` minus the text
+    check — the gate sits after the ``if not parsed.text`` early-return, so
+    commands, callbacks and group events never reach it. Edited DM messages
+    DO consume a slot: an edit that reaches the agent is a full agent turn,
+    and leaving it ungated would hand out unlimited free turns.
+    """
+    return (
+        config.HERMES_DM_GATE_ENABLED
+        and account.platform == ExternalChatPlatform.TELEGRAM
+        and not account.is_system_account
+        and parsed.event_kind in {"message", "edited_message"}
+        and parsed.external_peer_kind == ExternalChatPeerKind.DIRECT.value
+        and bool(parsed.external_peer_id)
     )
 
 
@@ -425,7 +447,9 @@ async def _dispatch_inbound_event(
                             text="This chat is suspended.",
                             show_alert=True,
                         )
-                    except Exception:  # best-effort callback query ack on suspended binding
+                    except (
+                        Exception
+                    ):  # best-effort callback query ack on suspended binding
                         logger.warning(
                             "Failed to answer callback query %s",
                             callback_query_id,
@@ -437,7 +461,9 @@ async def _dispatch_inbound_event(
                         external_peer_id=parsed.external_peer_id,
                         text="This chat is suspended.",
                     )
-                except Exception:  # channel adapter failure sending suspended notice; log and drop
+                except (
+                    Exception
+                ):  # channel adapter failure sending suspended notice; log and drop
                     logger.exception(
                         "Failed to send suspended notice to %s",
                         parsed.external_peer_id,
@@ -457,9 +483,7 @@ async def _dispatch_inbound_event(
                 and not _start_args(parsed.text)
                 and _should_auto_provision_dm(account, parsed)
             ):
-                provisioned = await _try_provision_dm_user(
-                    session, account, parsed
-                )
+                provisioned = await _try_provision_dm_user(session, account, parsed)
                 if provisioned is not None:
                     try:
                         await adapter.send_message(
@@ -491,7 +515,9 @@ async def _dispatch_inbound_event(
                         await adapter.answer_callback_query(
                             callback_query_id=callback_query_id
                         )
-                    except Exception:  # best-effort callback query ack on unbound callback
+                    except (
+                        Exception
+                    ):  # best-effort callback query ack on unbound callback
                         logger.warning(
                             "Failed to answer callback query %s",
                             callback_query_id,
@@ -522,9 +548,7 @@ async def _dispatch_inbound_event(
                 await session.flush()
             else:
                 if _should_auto_provision_dm(account, parsed):
-                    binding = await _try_provision_dm_user(
-                        session, account, parsed
-                    )
+                    binding = await _try_provision_dm_user(session, account, parsed)
                 if binding is None:
                     await bundle.commands.send_unbound_onboarding(
                         adapter=adapter,
@@ -577,7 +601,9 @@ async def _dispatch_inbound_event(
                         event=parsed,
                         binding=binding,
                     )
-                except Exception:  # callback query handler execution error; re-raise to fail event
+                except (
+                    Exception
+                ):  # callback query handler execution error; re-raise to fail event
                     handler_failed = True
                     raise
                 finally:
@@ -590,7 +616,9 @@ async def _dispatch_inbound_event(
                             await adapter.answer_callback_query(
                                 callback_query_id=callback_query_id
                             )
-                        except Exception:  # best-effort callback query ack after handler failure
+                        except (
+                            Exception
+                        ):  # best-effort callback query ack after handler failure
                             logger.warning(
                                 "Failed to answer callback query %s",
                                 callback_query_id,
@@ -603,7 +631,9 @@ async def _dispatch_inbound_event(
                         await adapter.answer_callback_query(
                             callback_query_id=callback_query_id
                         )
-                    except Exception:  # best-effort callback query ack for unhandled callback
+                    except (
+                        Exception
+                    ):  # best-effort callback query ack for unhandled callback
                         logger.warning(
                             "Failed to answer callback query %s",
                             callback_query_id,
@@ -658,7 +688,7 @@ async def _dispatch_inbound_event(
                 await session.commit()
                 return
 
-        if not parsed.text:
+        if not (parsed.text or "").strip():
             event.status = ExternalChatEventStatus.IGNORED
             event.last_error = "empty_message"
             await session.commit()
@@ -688,27 +718,114 @@ async def _dispatch_inbound_event(
                 event.last_error = "auto_reply_buffered"
                 await session.commit()
                 return
-            except Exception as e:  # auto-reply buffer failure; fall through to normal agent dispatch
+            except (
+                Exception
+            ) as e:  # auto-reply buffer failure; fall through to normal agent dispatch
                 logger.error("Failed to buffer inbound message for auto-reply: %s", e)
                 # Fall through to the normal chat-agent path on buffer failure.
 
-        thread = await get_or_create_thread_for_binding(session, binding)
-        await session.commit()
+        # Usage gate (story 6.3): reserve one DM slot before any agent work,
+        # AFTER the auto-reply buffer — a message that only gets buffered
+        # must not burn a slot (auto-reply replies are unmetered by design).
+        # The reservation is atomic inside check_and_consume; anything that
+        # fails after it refunds the slot on a FRESH session below. Denials
+        # are user-visible outcomes — mark PROCESSED, not FAILED, so
+        # reconcile does not retry them.
+        consumed = False
+        decision = None
+        try:
+            if _should_gate_dm_message(account, parsed):
+                try:
+                    decision = await check_and_consume(session, binding)
+                except Exception:
+                    logger.exception(
+                        "DM gate check_and_consume failed for inbox %s", inbox_id
+                    )
+                    # A failed check may have aborted this transaction —
+                    # roll it back so the denial commit below succeeds.
+                    await session.rollback()
+                    decision = None
+                if decision is None or not decision.allowed:
+                    deny_reason = (
+                        "gate_error"
+                        if decision is None
+                        else (decision.reason or "quota_exhausted")
+                    )
+                    try:
+                        await adapter.send_message(
+                            external_peer_id=parsed.external_peer_id,
+                            # Only a genuine quota denial pitches the top-up
+                            # link — transient/infra failures get a retry
+                            # message instead of a paywall.
+                            text=(
+                                f"{config.HERMES_DM_DENY_TEXT}\n\n"
+                                f"{config.HERMES_DM_TOPUP_URL}"
+                                if deny_reason == "quota_exhausted"
+                                else config.HERMES_DM_ERROR_TEXT
+                            ),
+                        )
+                    except Exception:  # denial reply is best-effort; event still closes
+                        logger.exception(
+                            "Failed to send DM gate denial to %s",
+                            parsed.external_peer_id,
+                        )
+                    event.status = ExternalChatEventStatus.PROCESSED
+                    event.last_error = deny_reason
+                    await session.commit()
+                    return
+                consumed = True
+                await session.commit()  # persist the reservation before agent work
 
-        translator = bundle.translator_factory(adapter, parsed)
-        await call_agent_for_gateway(
-            session=session,
-            binding=binding,
-            user_text=parsed.text,
-            translator=translator,
-            platform_label=bundle.platform_label,
-            request_id=event.request_id or f"gateway:{inbox_id}",
-        )
+            # Story 6.3: one-time research disclaimer before the first agent
+            # reply of a DM session — derived from whether get_or_create
+            # actually creates a new thread, so an archived thread pointer
+            # still counts as a new session.
+            old_thread_id = binding.new_chat_thread_id
+            thread = await get_or_create_thread_for_binding(session, binding)
+            await session.commit()
 
-        thread = await session.get(NewChatThread, thread.id)
-        if thread is not None:
-            thread.source = bundle.platform_label
-        await session.commit()
+            if consumed and thread.id != old_thread_id:
+                try:
+                    await adapter.send_message(
+                        external_peer_id=parsed.external_peer_id,
+                        text=config.HERMES_DM_DISCLAIMER_TEXT,
+                    )
+                    await session.commit()
+                except Exception:
+                    logger.exception("DM disclaimer send failed for inbox %s", inbox_id)
+
+            translator = bundle.translator_factory(adapter, parsed)
+            await call_agent_for_gateway(
+                session=session,
+                binding=binding,
+                user_text=parsed.text,
+                translator=translator,
+                platform_label=bundle.platform_label,
+                request_id=event.request_id or f"gateway:{inbox_id}",
+            )
+
+            thread = await session.get(NewChatThread, thread.id)
+            if thread is not None:
+                thread.source = bundle.platform_label
+            await session.commit()
+        except Exception:
+            if consumed and decision is not None:
+                try:
+                    # The dispatch session may sit in an aborted transaction —
+                    # refund on a fresh one so the slot actually comes back.
+                    async with session_maker() as refund_session:
+                        await refund_consume(
+                            refund_session,
+                            entitlement_id=decision.entitlement_id,
+                            consume_mode=decision.consume_mode,
+                            consume_date=decision.consume_date,
+                        )
+                        await refund_session.commit()
+                except Exception:
+                    logger.exception(
+                        "DM gate refund_consume failed for inbox %s", inbox_id
+                    )
+            raise
 
 
 def _update_account_cursor(account: ExternalChatAccount, update_id: object) -> None:
