@@ -312,6 +312,63 @@ def _ensure_workspace_table(connection: sa.Connection, table: str) -> None:
     _exec(connection, f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
 
 
+# --- step-2 enforcement: nowing_app needs DML rights on every table ---
+
+
+def _ensure_app_role_grants(connection: sa.Connection) -> None:
+    """Grant ``nowing_app`` DML rights on every public table/sequence/function.
+
+    With ``DB_RLS_ENFORCE`` on, every ORM transaction impersonates
+    ``nowing_app`` (see ``app.db.tenant_scope``), so the role needs rights
+    beyond the RLS tables. Idempotent; ``ALTER DEFAULT PRIVILEGES`` covers
+    objects created later by the same grantor role. Table-level RLS still
+    applies — these grants only open the ACL door.
+    """
+    _exec(
+        connection,
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT FROM pg_catalog.pg_roles WHERE rolname = 'nowing_app'
+            ) THEN
+                CREATE ROLE nowing_app NOLOGIN NOBYPASSRLS;
+            END IF;
+        END $$;
+        """,
+    )
+    _exec(connection, "GRANT USAGE ON SCHEMA public TO nowing_app")
+    _exec(
+        connection,
+        "GRANT SELECT, INSERT, UPDATE, DELETE "
+        "ON ALL TABLES IN SCHEMA public TO nowing_app",
+    )
+    _exec(
+        connection,
+        "GRANT USAGE, SELECT "
+        "ON ALL SEQUENCES IN SCHEMA public TO nowing_app",
+    )
+    _exec(
+        connection,
+        "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO nowing_app",
+    )
+    _exec(
+        connection,
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nowing_app",
+    )
+    _exec(
+        connection,
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+        "GRANT USAGE, SELECT ON SEQUENCES TO nowing_app",
+    )
+    _exec(
+        connection,
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+        "GRANT EXECUTE ON FUNCTIONS TO nowing_app",
+    )
+
+
 def ensure_rls(connection: sa.Connection) -> None:
     """Apply every RLS policy the raw-SQL migrations would have created.
 
@@ -347,3 +404,5 @@ def ensure_rls(connection: sa.Connection) -> None:
     ):
         if _table_exists(connection, table):
             _ensure_workspace_table(connection, table)
+
+    _ensure_app_role_grants(connection)
