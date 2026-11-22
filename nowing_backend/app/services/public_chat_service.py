@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -179,6 +179,13 @@ async def create_snapshot(
     from app.config import config
 
     frontend_url = (config.NEXT_FRONTEND_URL or "").rstrip("/")
+
+    # RLS: sharing can target a thread owned by a different user/client
+    # in the workspace; the PUBLIC_SHARING_* permission check below is
+    # the real gate, so use the internal_service predicate.
+    await session.execute(
+        text("SELECT set_config('app.internal_service','true',true)")
+    )
     result = await session.execute(
         select(NewChatThread)
         .options(selectinload(NewChatThread.messages))
@@ -441,6 +448,11 @@ async def list_snapshots_for_thread(
     """List all public snapshots for a thread."""
     from app.config import config
 
+    # RLS: thread may be owned by another user/client in the workspace;
+    # the permission check below is the real gate.
+    await session.execute(
+        text("SELECT set_config('app.internal_service','true',true)")
+    )
     result = await session.execute(
         select(NewChatThread).filter(NewChatThread.id == thread_id)
     )
@@ -495,6 +507,11 @@ async def list_snapshots_for_workspace(
         "You don't have permission to view public share links",
     )
 
+    # RLS: joins/title lookup reach threads owned by other
+    # users/clients in the workspace; permission was checked above.
+    await session.execute(
+        text("SELECT set_config('app.internal_service','true',true)")
+    )
     result = await session.execute(
         select(PublicChatSnapshot)
         .join(NewChatThread, PublicChatSnapshot.thread_id == NewChatThread.id)
@@ -542,6 +559,11 @@ async def delete_snapshot(
     auth: AuthContext,
 ) -> bool:
     """Delete a specific snapshot. Only thread owner can delete."""
+    # RLS: selectinload reaches the thread row across tenant scope;
+    # the permission check below is the real gate.
+    await session.execute(
+        text("SELECT set_config('app.internal_service','true',true)")
+    )
     # Get snapshot with thread
     result = await session.execute(
         select(PublicChatSnapshot)
@@ -646,6 +668,12 @@ async def clone_from_snapshot(
     """
     import copy
 
+    # RLS: cloning inserts a NewChatThread for an arbitrary caller —
+    # the write policy's client/owner predicate is satisfied by
+    # internal_service; workspace choice is validated below.
+    await session.execute(
+        text("SELECT set_config('app.internal_service','true',true)")
+    )
     snapshot = await get_snapshot_by_token(session, share_token)
 
     if not snapshot:

@@ -30,6 +30,7 @@ from app.routes.new_chat.shared import (
 from app.schemas.new_chat import (
     NewChatMessageRead,
 )
+from app.tenant_context import set_request_tenant_context
 from app.users import get_auth_context
 
 router = APIRouter()
@@ -128,6 +129,19 @@ async def append_message(
 
         # Check thread-level access based on visibility
         await check_thread_access(session, thread, user)
+
+        # RLS: the TokenUsage insert below writes ``workspace_id`` but
+        # leaves ``client_id`` NULL, and the token_usage write policy
+        # requires the GUC to be IS NOT DISTINCT FROM the row value —
+        # i.e. the client GUC must be NULL/'' here. Re-apply workspace +
+        # user scope and deliberately DROP the client GUC (None -> ''
+        # -> NULL in the policy predicate) so the insert passes under
+        # DB_RLS_ENFORCE.
+        await set_request_tenant_context(
+            session,
+            workspace_id=thread.workspace_id,
+            user_id=str(user_uuid),
+        )
 
         # Create message. ``turn_id`` is the per-turn correlation id from
         # ``configurable.turn_id`` (added in migration 136) — when the
@@ -378,6 +392,16 @@ async def list_messages(
 
         # Check thread-level access based on visibility
         await check_thread_access(session, thread, user)
+
+        # RLS: the selectinload below touches token_usage (workspace-id
+        # read policy). Re-apply the thread's real scope — workspace_id,
+        # client_id, and owner — before the message query.
+        await set_request_tenant_context(
+            session,
+            workspace_id=thread.workspace_id,
+            client_id=thread.client_id,
+            user_id=str(user.id),
+        )
 
         # Get messages
         query = (

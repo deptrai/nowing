@@ -28,6 +28,7 @@ class CostTelemetryMixin:
         values are treated as ``unknown`` and still returned if they exist in the
         data.
         """
+        await self._mark_internal_service()
         window_hours = _clamp_window(window_hours)
         cutoff = self._cutoff(window_hours)
         granularity = self._granularity(window_hours)

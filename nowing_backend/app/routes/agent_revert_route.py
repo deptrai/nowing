@@ -71,7 +71,11 @@ async def revert_agent_action(
             ),
         )
 
-    thread = await load_thread(session, thread_id=thread_id)
+    thread = await load_thread(
+        session,
+        thread_id=thread_id,
+        user_id=str(user.id) if user is not None else None,
+    )
     if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
 
@@ -295,7 +299,11 @@ async def revert_agent_turn(
             ),
         )
 
-    thread = await load_thread(session, thread_id=thread_id)
+    thread = await load_thread(
+        session,
+        thread_id=thread_id,
+        user_id=str(user.id) if user is not None else None,
+    )
     if thread is None:
         raise HTTPException(status_code=404, detail="Thread not found.")
 

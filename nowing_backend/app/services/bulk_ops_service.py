@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -413,6 +413,10 @@ class BulkOpsService:
                     },
                 )
 
+        if action == BulkAction.DELETE_SOURCE_TYPE_MEMORIES:
+            await session.execute(
+                text("SELECT set_config('app.internal_service', 'true', true)")
+            )
         select_stmt, count_stmt, _target_model = self.build_query(action, validated_filter)
 
         # Count total
@@ -645,6 +649,10 @@ class BulkOpsService:
                 await session.flush()
 
         # Count total subjects
+        if action == BulkAction.DELETE_SOURCE_TYPE_MEMORIES:
+            await session.execute(
+                text("SELECT set_config('app.internal_service', 'true', true)")
+            )
         _, count_stmt, _ = self.build_query(action, validated_filter)
         count_res = await session.execute(count_stmt)
         total_count = count_res.scalar_one()

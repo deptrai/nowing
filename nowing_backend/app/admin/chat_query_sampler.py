@@ -18,7 +18,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import (
@@ -153,6 +153,11 @@ async def sample_chat_queries(
 
     The function never writes to the database.
     """
+    # Admin cross-workspace sampler: mark internal-service so the NewChatThread
+    # join is not filtered by client-isolation RLS.
+    await session.execute(
+        text("SELECT set_config('app.internal_service', 'true', true)")
+    )
     cutoff = datetime.now(UTC) - timedelta(days=days)
 
     stmt = (

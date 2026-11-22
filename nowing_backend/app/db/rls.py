@@ -188,7 +188,7 @@ def _ensure_runs(connection: sa.Connection) -> None:
     _exec(connection, f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
 
 
-# --- token_usage (verbatim: f7471a265bc5) ---
+# --- token_usage (verbatim: f7471a265bc5 + internal_service policy added by 255) ---
 
 
 def _ensure_token_usage(connection: sa.Connection) -> None:
@@ -201,7 +201,11 @@ def _ensure_token_usage(connection: sa.Connection) -> None:
     _drop_policies(
         connection,
         table,
-        (f"{table}_tenant_read_policy", f"{table}_tenant_write_policy"),
+        (
+            f"{table}_tenant_read_policy",
+            f"{table}_tenant_write_policy",
+            f"{table}_internal_service_policy",
+        ),
     )
     _exec(
         connection,
@@ -222,6 +226,17 @@ def _ensure_token_usage(connection: sa.Connection) -> None:
             TO PUBLIC
             USING ({tenant})
             WITH CHECK ({tenant});
+        """,
+    )
+    _exec(
+        connection,
+        f"""
+        CREATE POLICY {table}_internal_service_policy ON {table}
+            AS PERMISSIVE
+            FOR ALL
+            TO PUBLIC
+            USING ({_INTERNAL_SERVICE})
+            WITH CHECK ({_INTERNAL_SERVICE});
         """,
     )
     _exec(connection, f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")

@@ -34,6 +34,7 @@ from app.agents.chat.multi_agent_chat.shared.citations import (
 )
 from app.db import NewChatMessage, NewChatMessageRole, NewChatThread, ResearchThread
 from app.schemas.memory import ThreadCitation
+from app.tenant_context import set_request_tenant_context
 
 # Cap the number of distinct citations returned so a long-lived thread cannot
 # produce an unbounded payload. Aggregation stops once the cap is reached.
@@ -133,6 +134,16 @@ async def collect_thread_citations(
     # AC-4 isolation: scope to the research thread's tenant (workspace + client).
     # Mirrors MemoryHybridSearch's client_id scoping so vertical-client contexts
     # only see citations from the same client.
+    await set_request_tenant_context(
+        session,
+        workspace_id=research_thread.workspace_id,
+        client_id=research_thread.client_id,
+        user_id=(
+            str(research_thread.created_by_id)
+            if research_thread.created_by_id is not None
+            else None
+        ),
+    )
     thread_client_id = research_thread.client_id or None
     stmt = (
         select(NewChatMessage.content)

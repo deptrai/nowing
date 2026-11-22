@@ -16,6 +16,7 @@ from app.schemas.dsh import (
     DshMissionSubtask,
     TokenVelocity,
 )
+from app.tenant_context import set_request_tenant_context
 
 
 class MissionControlService:
@@ -161,6 +162,11 @@ class MissionControlService:
             and mission.workspace_id != requested_workspace_id
         ):
             raise ValueError("Mission not in workspace")
+
+        # TokenUsage read policy is workspace-scoped and Run read accepts
+        # workspace_id — seed the mission's workspace once for the whole
+        # transaction so the _resolve_* helpers see their rows under RLS.
+        await set_request_tenant_context(session, workspace_id=mission.workspace_id)
 
         checkpoint = mission.checkpoint or {}
         if not isinstance(checkpoint, dict):

@@ -6,10 +6,11 @@ configurations.  It is intentionally platform-scoped, not workspace-scoped.
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import AgentConfig
+from app.tenant_context import set_request_tenant_context
 
 
 class AgentConfigNotFoundError(Exception):
@@ -31,6 +32,7 @@ async def get_agent_config(
     The query uses the CITEXT column for a case-insensitive client_id match;
     the Python-level guard is defense-in-depth against query misconfiguration.
     """
+    await set_request_tenant_context(session, client_id=client_id)
     result = await session.execute(
         select(AgentConfig).where(
             AgentConfig.client_id == client_id,  # pragma: no mutate
@@ -55,6 +57,12 @@ async def list_agents(
     """List agent configs, optionally filtered to a single client."""
     if client_id is not None:  # pragma: no mutate
         client_id = client_id.strip() or None  # pragma: no mutate
+    if client_id is not None:  # pragma: no mutate
+        await set_request_tenant_context(session, client_id=client_id)
+    else:
+        await session.execute(
+            text("SELECT set_config('app.internal_service', 'true', true)")
+        )
     stmt = select(AgentConfig)
     if client_id is not None:  # pragma: no mutate
         stmt = stmt.where(AgentConfig.client_id == client_id)  # pragma: no mutate

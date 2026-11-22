@@ -58,6 +58,7 @@ from app.utils.document_converters import (
     generate_content_hash,
     generate_unique_identifier_hash,
 )
+from app.tenant_context import set_request_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,13 @@ async def load_action(
     return result.scalars().first()
 
 
-async def load_thread(session: AsyncSession, *, thread_id: int) -> NewChatThread | None:
+async def load_thread(
+    session: AsyncSession,
+    *,
+    thread_id: int,
+    user_id: str | None = None,
+) -> NewChatThread | None:
+    await set_request_tenant_context(session, user_id=user_id)
     stmt = select(NewChatThread).where(NewChatThread.id == thread_id)
     result = await session.execute(stmt)
     return result.scalars().first()

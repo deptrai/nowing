@@ -28,6 +28,9 @@ def apply_memory_retention_policies():
 
 async def apply_memory_retention_policies_async() -> dict[str, int]:
     """Execute memory retention policy for all active workspaces."""
+    from app.db.tenant_scope import mark_internal_service
+
+    mark_internal_service()
     session_maker = get_celery_session_maker()
     total_archived = 0
     total_deleted = 0

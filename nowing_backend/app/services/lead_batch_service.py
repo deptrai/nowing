@@ -307,6 +307,13 @@ class LeadBatchService:
         candidate_ids = {c["client_id"] for c in contacts if c.get("client_id")}
         if not candidate_ids:
             return
+        # Cross-client FK validation: vertical_clients is client-isolated, so a
+        # single current_client_id GUC would hide other tenants' rows. Mark the
+        # transaction as internal-service (bypass clause added by migration
+        # b870a82a7e81) to validate existence across all clients.
+        await session.execute(
+            text("SELECT set_config('app.internal_service', 'true', true)")
+        )
         valid_client_ids = set(
             (
                 await session.execute(

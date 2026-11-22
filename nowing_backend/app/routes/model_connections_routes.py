@@ -2,7 +2,7 @@ import logging
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -802,6 +802,14 @@ async def update_model_roles(
         )
         workspace.chat_model_id = next_chat_model_id
         if next_chat_model_id != previous_chat_model_id:
+            # RLS: this is a deliberate cross-client sweep — it clears
+            # auto pins on every client's thread in the workspace, which
+            # the new_chat_threads client-isolation write policy would
+            # otherwise block. internal_service is the only predicate
+            # that bypasses the client filter.
+            await session.execute(
+                text("SELECT set_config('app.internal_service','true',true)")
+            )
             await session.execute(
                 update(NewChatThread)
                 .where(NewChatThread.workspace_id == workspace_id)

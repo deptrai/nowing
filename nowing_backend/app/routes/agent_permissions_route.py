@@ -40,6 +40,7 @@ from app.db import (
     get_async_session,
 )
 from app.dependencies.auth import RequirePermission
+from app.tenant_context import set_request_tenant_context
 from app.users import get_auth_context
 
 logger = logging.getLogger(__name__)
@@ -181,6 +182,15 @@ async def create_rule(
     ),
 ) -> AgentPermissionRuleRead:
     _flag_guard()
+
+    # RLS: session.get(NewChatThread) below is tenant-gated; seed the
+    # request's user scope first.
+    await set_request_tenant_context(
+        session,
+        user_id=str(auth.user_id),
+        client_id=getattr(auth.user, "client_id", None)
+        or getattr(auth.pat, "client_id", None),
+    )
 
     permission = _validate_permission_string(payload.permission.strip())
     pattern = payload.pattern.strip() or "*"

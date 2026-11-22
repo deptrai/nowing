@@ -68,6 +68,7 @@ class DecisionTelemetryMixin:
         ``AdminHealthAlert`` when today's UTC decision cost breaches
         ``DECISION_DAILY_COST_ALERT_USD``; every other query is read-only.
         """
+        await self._mark_internal_service()
         window_hours = _clamp_window(window_hours)
         cutoff = self._cutoff(window_hours)
         granularity = self._granularity(window_hours)
@@ -256,6 +257,7 @@ class DecisionTelemetryMixin:
         spend and insert the deduped ``AdminHealthAlert`` on breach — fires
         even when no admin is viewing the dashboard.
         """
+        await self._mark_internal_service()
         today_cost_micros = await self._today_decision_cost_micros()
         threshold_usd = decision_config.DECISION_DAILY_COST_ALERT_USD
         exceeded = today_cost_micros > threshold_usd * 1_000_000
@@ -333,6 +335,7 @@ class DecisionTelemetryMixin:
         mutation tracking is off. Returns ``None`` when the id is missing
         or not a decision row (the route maps that to 404).
         """
+        await self._mark_internal_service()
         stmt = select(TokenUsage).where(
             TokenUsage.id == usage_id,
             TokenUsage.usage_type == _DECISION_USAGE_TYPE,
