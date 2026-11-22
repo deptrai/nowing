@@ -37,6 +37,15 @@ def _stamp_enqueue_time(headers=None, **_kwargs):
         return
     with contextlib.suppress(Exception):
         headers["nowing.enqueued_at_ns"] = str(time.monotonic_ns())
+    # Propagate the publisher's RLS tenant scope so the worker enforces the
+    # same isolation (DB_RLS_ENFORCE). Missing header → task_prerun defaults
+    # to internal_service, preserving historical cross-tenant task access.
+    with contextlib.suppress(Exception):
+        from app.db.tenant_scope import serialize_scope
+
+        scope = serialize_scope()
+        if scope:
+            headers["nowing.tenant_scope"] = scope
 
 
 @task_prerun.connect
@@ -62,6 +71,18 @@ def _record_queue_latency(task=None, **_kwargs):
             request.nowing_scheduled = scheduled
 
         headers = getattr(request, "headers", None) or {}
+
+        # Restore the publisher's tenant scope, or fall back to
+        # internal_service so legacy cross-tenant tasks keep working.
+        with contextlib.suppress(Exception):
+            from app.db.tenant_scope import mark_internal_service, restore_scope
+
+            scope = headers.get("nowing.tenant_scope")
+            if scope:
+                restore_scope(scope)
+            else:
+                mark_internal_service()
+
         enqueued_ns = headers.get("nowing.enqueued_at_ns")
         if enqueued_ns is None:
             return

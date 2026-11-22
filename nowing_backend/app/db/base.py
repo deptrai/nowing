@@ -70,6 +70,13 @@ engine = create_async_engine(
 )
 async_session_maker = async_sessionmaker(engine, expire_on_commit=False)
 
+if config.DB_RLS_ENFORCE:
+    # Opt-in: impersonate the NOBYPASSRLS role + seed tenant GUCs inside
+    # every ORM transaction (see app.db.tenant_scope).
+    from app.db.tenant_scope import register_rls_scope_hook
+
+    register_rls_scope_hook()
+
 
 @asynccontextmanager
 async def shielded_async_session():
