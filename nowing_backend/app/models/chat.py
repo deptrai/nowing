@@ -17,6 +17,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -521,6 +522,42 @@ class ExternalChatEntitlement(Base, TimestampMixin):
         onupdate=lambda: datetime.now(UTC),
         server_default=text("(now() AT TIME ZONE 'utc')"),
     )
+
+    binding = relationship("ExternalChatBinding", foreign_keys=[binding_id])
+    workspace = relationship("Workspace", foreign_keys=[workspace_id])
+
+
+class DmTopupTransaction(Base, TimestampMixin):
+    """USDT top-up credit journal for the Hermes DM wallet (Story 6.6).
+
+    One row per BSC USDT transfer that drew verified on-chain and credited
+    into ``ExternalChatEntitlement.credit_micros_balance``. ``tx_hash``
+    is UNIQUE — the second layer of the idempotency contract (drew keeps
+    its own ``rc-topups.json`` dedupe). Inserted via ``pg_insert ...
+    on_conflict_do_nothing`` so a replayed hash never double-credits.
+    """
+
+    __tablename__ = "dm_topup_transactions"
+
+    id = Column(BigInteger, primary_key=True, index=True)
+    binding_id = Column(
+        BigInteger,
+        ForeignKey("external_chat_bindings.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    workspace_id = Column(
+        BigInteger,
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    peer_id = Column(String(64), nullable=False)
+    tx_hash = Column(String(66), nullable=False, unique=True)
+    pack_id = Column(String(32), nullable=False)
+    amount_micros = Column(BigInteger, nullable=False)
+    usdt_amount = Column(Numeric(30, 18), nullable=False)
+    balance_after = Column(BigInteger, nullable=True)
 
     binding = relationship("ExternalChatBinding", foreign_keys=[binding_id])
     workspace = relationship("Workspace", foreign_keys=[workspace_id])
