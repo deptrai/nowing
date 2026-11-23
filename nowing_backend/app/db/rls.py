@@ -301,6 +301,64 @@ def _ensure_external_chat_entitlements(connection: sa.Connection) -> None:
     _exec(connection, f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
 
 
+# --- dm_topup_transactions (Story 6.6; workspace tenant + internal_service) ---
+
+
+def _ensure_dm_topup_transactions(connection: sa.Connection) -> None:
+    """USDT top-up journal rows for the Hermes DM wallet.
+
+    Same RLS shape as ``external_chat_entitlements``: workspace tenant
+    read/write plus the ``internal_service`` bypass that the drew-facing
+    internal route uses to credit cross-tenant.
+    """
+    table = "dm_topup_transactions"
+    workspace = f"""
+        {table}.workspace_id IS NOT DISTINCT FROM NULLIF(current_setting('app.workspace_id', true), '')::int
+    """
+    _drop_policies(
+        connection,
+        table,
+        (
+            f"{table}_tenant_read_policy",
+            f"{table}_tenant_write_policy",
+            f"{table}_internal_service_policy",
+        ),
+    )
+    _exec(
+        connection,
+        f"""
+        CREATE POLICY {table}_tenant_read_policy ON {table}
+            AS PERMISSIVE
+            FOR SELECT
+            TO PUBLIC
+            USING ({workspace});
+        """,
+    )
+    _exec(
+        connection,
+        f"""
+        CREATE POLICY {table}_tenant_write_policy ON {table}
+            AS PERMISSIVE
+            FOR ALL
+            TO PUBLIC
+            USING ({workspace})
+            WITH CHECK ({workspace});
+        """,
+    )
+    _exec(
+        connection,
+        f"""
+        CREATE POLICY {table}_internal_service_policy ON {table}
+            AS PERMISSIVE
+            FOR ALL
+            TO PUBLIC
+            USING ({_INTERNAL_SERVICE})
+            WITH CHECK ({_INTERNAL_SERVICE});
+        """,
+    )
+    _exec(connection, f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+
+
 # --- client-isolation tables (verbatim: c826c8e6e149 / 78f7a9b1e85f) ---
 
 
@@ -464,6 +522,8 @@ def ensure_rls(connection: sa.Connection) -> None:
         _ensure_token_usage(connection)
     if _table_exists(connection, "external_chat_entitlements"):
         _ensure_external_chat_entitlements(connection)
+    if _table_exists(connection, "dm_topup_transactions"):
+        _ensure_dm_topup_transactions(connection)
     for table in ("new_chat_threads", "research_threads"):
         if _table_exists(connection, table):
             _ensure_client_isolation(connection, table, include_owner=True)

@@ -121,6 +121,7 @@ from app.models.chat import (
     ChatComment,
     ChatCommentMention,
     ChatSessionState,
+    DmTopupTransaction,
     ExternalChatAccount,
     ExternalChatBinding,
     ExternalChatEntitlement,
