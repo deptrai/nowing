@@ -7,7 +7,9 @@ FastAPI calls into it after webhook and BYO long-poll intake persist inbox rows.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from sqlalchemy import select, update
@@ -35,6 +37,7 @@ from app.gateway.bindings import get_or_create_thread_for_binding
 from app.gateway.dm_provision import provision_dm_user
 from app.gateway.entitlement import check_and_consume, refund_consume
 from app.gateway.registry import resolve_platform_bundle
+from app.gateway.telegram.commands import INVALID_PAIRING_CODE_TEXT
 from app.observability.metrics import record_gateway_inbox_processed
 from app.services.inbound_debounce_service import InboundDebounceService
 from app.tenant_context import set_request_tenant_context
@@ -167,6 +170,27 @@ def _start_args(text: str | None) -> str:
     """Argument portion of a /start command ("" when bare)."""
     parts = (text or "").split(maxsplit=1)
     return parts[1].strip() if len(parts) > 1 else ""
+
+
+# Deep-link payload minted by the drew miniapp trending list
+# (``t.me/<bot>?start=ca_<token address>``). Pinned to a full EVM address —
+# a loose ``ca_\S+`` could swallow a real 8-char pairing code that happens
+# to start with ``ca_`` (token_urlsafe charset allows it).
+_CA_DEEPLINK_RE = re.compile(r"^ca_(0x[0-9a-fA-F]{40})$")
+
+# Natural-language stand-in delivered to the agent in place of the raw
+# ``/start ca_*`` payload — same pipeline as any DM message (DM gate,
+# auto-reply buffer, thread handling all apply unchanged).
+_CA_DEEPLINK_TEMPLATE = (
+    "[Trending] The user tapped 'Ask the bot' on the DREW trending list "
+    "for token contract {ca}. Give a brief analysis of this token."
+)
+
+
+def _ca_deeplink_address(arg: str) -> str | None:
+    """Return the token address for a ``ca_*`` /start payload, else None."""
+    match = _CA_DEEPLINK_RE.match(arg)
+    return match.group(1) if match else None
 
 
 def _should_auto_provision_dm(account: ExternalChatAccount, parsed) -> bool:
@@ -500,9 +524,62 @@ async def _dispatch_inbound_event(
                     event.last_error = None
                     await session.commit()
                     return
-            handled = await bundle.commands.handle_start_command(
-                session=session, adapter=adapter, event=parsed
+
+            # Story 6.5: ``/start ca_<addr>`` is the trending-list DM
+            # deep link (t.me/<bot>?start=ca_<addr>), NOT a pairing code.
+            # BYO-telegram DMs only: provision when possible (same path as
+            # a bare /start), then rewrite the payload to a natural-language
+            # token-context message and fall through to the normal DM
+            # pipeline — the usage gate still consumes a slot. Everything
+            # else (pairing codes, system accounts, other platforms)
+            # keeps the existing handle_start_command behaviour.
+            ca_address = (
+                _ca_deeplink_address(_start_args(parsed.text))
+                if account.platform == ExternalChatPlatform.TELEGRAM
+                and not account.is_system_account
+                and parsed.external_peer_kind == ExternalChatPeerKind.DIRECT.value
+                and parsed.event_kind == "message"
+                else None
             )
+            if ca_address is not None:
+                if binding is None and _should_auto_provision_dm(account, parsed):
+                    provisioned = await _try_provision_dm_user(
+                        session, account, parsed
+                    )
+                    if provisioned is not None:
+                        try:
+                            await adapter.send_message(
+                                external_peer_id=parsed.external_peer_id,
+                                text=_DM_PROVISION_WELCOME,
+                            )
+                        except Exception:  # welcome is best-effort; binding stands
+                            logger.exception(
+                                "Failed to send DM provision welcome to %s",
+                                parsed.external_peer_id,
+                            )
+                        binding = provisioned
+                if binding is not None:
+                    # Rewritten to a token-context message — skip the pairing
+                    # handler entirely and continue the normal DM pipeline.
+                    parsed = replace(
+                        parsed,
+                        text=_CA_DEEPLINK_TEMPLATE.format(ca=ca_address),
+                    )
+                    handled = False
+                else:
+                    # ``ca_*`` is a deep-link payload, never a pairing code —
+                    # keep it out of redeem_pairing_code. Provision is off or
+                    # unavailable: send the same invalid-code reply the
+                    # pairing path would (DM_DEEPLINK_PROVISION_OFF UX).
+                    await adapter.send_message(
+                        external_peer_id=parsed.external_peer_id,
+                        text=INVALID_PAIRING_CODE_TEXT,
+                    )
+                    handled = True
+            else:
+                handled = await bundle.commands.handle_start_command(
+                    session=session, adapter=adapter, event=parsed
+                )
             await session.commit()
             if handled:
                 return

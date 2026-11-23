@@ -41,6 +41,11 @@ HELP_TEXT = (
 TELEGRAM_MESSAGE_LIMIT = 4096
 
 
+INVALID_PAIRING_CODE_TEXT = (
+    "That pairing code is invalid or expired. Generate a new code in Nowing."
+)
+
+
 async def handle_start_command(
     *,
     session,
@@ -68,7 +73,7 @@ async def handle_start_command(
     if binding is None:
         await adapter.send_message(
             external_peer_id=event.external_peer_id,
-            text="That pairing code is invalid or expired. Generate a new code in Nowing.",
+            text=INVALID_PAIRING_CODE_TEXT,
         )
         return True
 
