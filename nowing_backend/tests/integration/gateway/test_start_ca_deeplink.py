@@ -78,10 +78,12 @@ def _message_payload(*, text: str, peer_id: str = PEER_ID) -> dict[str, Any]:
     }
 
 
-def _parsed_message(*, text: str, peer_id: str = PEER_ID) -> ParsedInboundEvent:
+def _parsed_message(
+    *, text: str, peer_id: str = PEER_ID, event_kind: str = "message"
+) -> ParsedInboundEvent:
     return ParsedInboundEvent(
         platform="telegram",
-        event_kind="message",
+        event_kind=event_kind,
         external_peer_id=peer_id,
         external_peer_kind="direct",
         external_message_id="1",
@@ -463,3 +465,25 @@ async def test_pairing_code_payload_unchanged(
     telegram_bundle.redeem_spy.assert_awaited_once()
     assert telegram_bundle.redeem_spy.await_args.kwargs["code"] == "abc123XY"
     telegram_bundle.agent_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_ca_deeplink_edited_message_swallowed(
+    db_session, db_user, db_workspace, telegram_bundle, gate_config
+):
+    """edited_message /start ca_* is swallowed: no redeem, no agent, no reply."""
+    account = await _byo_account(db_session, db_user, db_workspace)
+    await _bound_binding(db_session, account, db_user, db_workspace)
+
+    telegram_bundle.adapter.parse_inbound.return_value = _parsed_message(
+        text=START_TEXT, event_kind="edited_message"
+    )
+    event = await _inbound_event(db_session, account, _message_payload(text=START_TEXT))
+
+    await _dispatch(db_session, event)
+
+    await db_session.refresh(event)
+    assert event.status == ExternalChatEventStatus.PROCESSED
+    telegram_bundle.redeem_spy.assert_not_awaited()
+    telegram_bundle.agent_mock.assert_not_awaited()
+    telegram_bundle.adapter.send_message.assert_not_awaited()

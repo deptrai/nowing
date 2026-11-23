@@ -538,10 +538,14 @@ async def _dispatch_inbound_event(
                 if account.platform == ExternalChatPlatform.TELEGRAM
                 and not account.is_system_account
                 and parsed.external_peer_kind == ExternalChatPeerKind.DIRECT.value
-                and parsed.event_kind == "message"
                 else None
             )
-            if ca_address is not None:
+            if ca_address is not None and parsed.event_kind != "message":
+                # Edited/callback re-delivery of the deep link — swallow
+                # it silently: the original message event already ran this
+                # path, and ``ca_*`` must never reach redeem_pairing_code.
+                handled = True
+            elif ca_address is not None:
                 if binding is None and _should_auto_provision_dm(account, parsed):
                     provisioned = await _try_provision_dm_user(
                         session, account, parsed
