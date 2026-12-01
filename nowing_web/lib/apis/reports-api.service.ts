@@ -16,7 +16,7 @@ class ReportsApiService {
 	 * List all reports in the workspace.
 	 */
 	listReports = async (workspaceId: number): Promise<ReportListItem[]> => {
-		return baseApiService.get(`${BASE}/${workspaceId}/reports`, reportList);
+		return baseApiService.get(`/reports?workspace_id=${workspaceId}`, reportList);
 	};
 
 	list = this.listReports;
@@ -25,10 +25,7 @@ class ReportsApiService {
 	 * Fetch full report content by ID.
 	 */
 	getReportContent = async (workspaceId: number, reportId: number): Promise<ReportContentRead> => {
-		return baseApiService.get(
-			`${BASE}/${workspaceId}/reports/${reportId}/content`,
-			reportContentRead
-		);
+		return baseApiService.get(`/reports/${reportId}/content`, reportContentRead);
 	};
 
 	/**

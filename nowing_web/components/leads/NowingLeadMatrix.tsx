@@ -640,7 +640,7 @@ export const NowingLeadMatrix: React.FC<NowingLeadMatrixProps> = ({
 										<td className="w-24 px-2.5 shrink-0">
 											<div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 font-mono text-[10.5px] font-bold">
 												<span className="size-1.5 rounded-full bg-emerald-500" />
-												<span>{lead.fit_score ?? 85}</span>
+												<span>{lead.fit_score ?? "–"}</span>
 												<ChevronRight className="size-2.5 text-emerald-600/70" aria-hidden="true" />
 											</div>
 										</td>

@@ -136,15 +136,36 @@ async def open_campaign_run(
         {"cid": str(campaign_id)},
     )
     existing = (
-        await session.execute(
-            select(CampaignRun.id).where(
-                CampaignRun.campaign_id == campaign_id,
-                CampaignRun.status == CampaignRunStatus.RUNNING.value,
+        (
+            await session.execute(
+                select(CampaignRun).where(
+                    CampaignRun.campaign_id == campaign_id,
+                    CampaignRun.status == CampaignRunStatus.RUNNING.value,
+                )
             )
         )
-    ).first()
+        .scalars()
+        .first()
+    )
     if existing is not None:
-        raise ConcurrentCampaignRunError(campaign_id, existing[0])
+        # Run 'running' quá stale threshold = task đã chết mà không finalize —
+        # reap ngay tại seam này (giống stale-run reaper của beat) thay vì
+        # chặn launch/resume vĩnh viễn khi beat không chạy.
+        stale_cutoff = datetime.now(UTC) - timedelta(
+            seconds=CAMPAIGN_RUN_STALE_SECONDS
+        )
+        if (
+            existing.started_at is not None
+            and existing.started_at < stale_cutoff
+        ):
+            await finalize_campaign_run(
+                session,
+                run_id=existing.id,
+                status=CampaignRunStatus.FAILED.value,
+                error="stale_run_timeout",
+            )
+        else:
+            raise ConcurrentCampaignRunError(campaign_id, existing.id)
 
     campaign = await session.get(LeadCampaign, campaign_id)
     if campaign is None:

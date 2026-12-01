@@ -759,7 +759,7 @@ function CreateInviteDialog({
 								<code className="flex-1 min-w-0 text-sm break-all">
 									{window.location.origin}/invite/{createdInvite.invite_code}
 								</code>
-								<Button variant="outline" size="sm" onClick={copyLink} className="shrink-0">
+								<Button variant="outline" size="sm" onClick={copyLink} className="shrink-0" aria-label={t("copy_link")} title={t("copy_link")}>
 									{copiedLink ? (
 										<Check className="h-4 w-4" aria-hidden="true" />
 									) : (
@@ -962,6 +962,8 @@ function AllInvitesDialog({
 											variant="ghost"
 											size="icon"
 											className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+											aria-label={t("revoke_invite")}
+											title={t("revoke_invite")}
 										>
 											<Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
 										</Button>
@@ -996,6 +998,8 @@ function AllInvitesDialog({
 									size="sm"
 									className="shrink-0"
 									onClick={() => copyLink(invite)}
+										aria-label={t("copy_link")}
+										title={t("copy_link")}
 								>
 									{copiedId === invite.id ? (
 										<Check className="h-4 w-4" aria-hidden="true" />

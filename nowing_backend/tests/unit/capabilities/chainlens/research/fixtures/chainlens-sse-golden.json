@@ -5,5 +5,5 @@
   {"type": "partial", "state": "insufficient_evidence", "reason": "low coverage", "answer": "partial golden", "sources": [{"title": "Partial", "url": "https://example.com/partial"}]},
   {"type": "insufficientEvidence", "reason": "no reliable sources", "partial": {"answer": "", "sources": [{"title": "Weak", "url": "https://example.com/weak"}]}},
   {"type": "heartbeat"},
-  {"type": "done", "chatId": "chat-golden", "webUrl": "https://research.chainlens.net/c/chat-golden"}
+  {"type": "done", "chatId": "chat-golden", "webUrl": "https://chainlens.net/c/chat-golden"}
 ]

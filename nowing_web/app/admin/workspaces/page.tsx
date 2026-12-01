@@ -41,7 +41,11 @@ export default function AdminWorkspacesPage() {
 		void loadWorkspaces();
 	}, [loadWorkspaces]);
 
-	const filtered = workspaces.filter((w) => w.name.toLowerCase().includes(search.toLowerCase()));
+	const filtered = workspaces.filter(
+		(w) =>
+			w.name.toLowerCase().includes(search.toLowerCase()) ||
+			String(w.id) === search.trim(),
+	);
 
 	return (
 		<div className="p-8">
@@ -71,18 +75,24 @@ export default function AdminWorkspacesPage() {
 				<table className="w-full text-sm">
 					<thead>
 						<tr>
+							<th className="text-left border-b p-2">{t("workspaces_col_id")}</th>
 							<th className="text-left border-b p-2">{t("workspaces_col_name")}</th>
 							<th className="text-left border-b p-2">{t("workspaces_col_vertical")}</th>
 							<th className="text-left border-b p-2">{t("workspaces_col_members")}</th>
+							<th className="text-left border-b p-2">{t("workspaces_col_created")}</th>
 							<th className="text-left border-b p-2">{t("workspaces_col_api_access")}</th>
 						</tr>
 					</thead>
 					<tbody>
 						{filtered.map((ws) => (
 							<tr key={ws.id}>
+								<td className="p-2 border-b font-mono text-xs">{ws.id}</td>
 								<td className="p-2 border-b">{ws.name}</td>
 								<td className="p-2 border-b">{ws.vertical ?? "—"}</td>
 								<td className="p-2 border-b">{ws.member_count}</td>
+								<td className="p-2 border-b">
+									{ws.created_at ? new Date(ws.created_at).toLocaleString() : "—"}
+								</td>
 								<td className="p-2 border-b">
 									{ws.api_access_enabled ? t("workspaces_yes") : t("workspaces_no")}
 								</td>

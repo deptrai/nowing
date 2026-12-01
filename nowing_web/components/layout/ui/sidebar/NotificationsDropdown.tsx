@@ -408,7 +408,7 @@ export function NotificationsDropdown({
 						{[82, 64, 74].map((width) => (
 							<div key={width} className="flex h-14 items-center rounded-md px-2 py-1.5">
 								<div className="min-w-0 flex-1 space-y-1.5">
-									<Skeleton className="h-2.5 rounded" style={{ width: `${width}%` }} /> // pi-lens-ignore: ast-grep:inline-styles -- dynamic notification badge position
+									<Skeleton className="h-2.5 rounded" style={{ width: `${width}%` }} /> {/* pi-lens-ignore: ast-grep:inline-styles -- dynamic notification badge position */}
 									<Skeleton className="h-2 w-1/2 rounded" />
 								</div>
 							</div>

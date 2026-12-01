@@ -19,6 +19,7 @@ import { useSidebarContextSafe } from "@/components/layout/hooks";
 import type { FilterPresets, Lead } from "@/contracts/types/leads.types";
 import { ContextualDock } from "@/features/dock";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { leadsApiService } from "@/lib/apis/leads-api.service";
 import { useDshMissionControl } from "@/lib/hooks/use-dsh-mission-control";
 import { useLeads } from "@/lib/hooks/use-leads";
 import { cn } from "@/lib/utils";
@@ -43,6 +44,23 @@ export interface NowingSplitCanvasProps {
 	onSendPrompt?: (prompt: string) => void;
 	className?: string;
 }
+
+// Map LLM-returned platform names (Reverse-ICP) to canonical source filter values.
+const PLATFORM_MAP: Record<string, string> = {
+	websets: "websets",
+	webset: "websets",
+	facebook: "facebook",
+	telegram: "telegram",
+	batdongsan: "batdongsan",
+	"batdongsan.com.vn": "batdongsan",
+	chotot: "chotot",
+	"chotot.com": "chotot",
+	topcv: "topcv",
+	"topcv.vn": "topcv",
+	linkedin: "linkedin",
+	tender: "tender",
+	"mua sắm công": "tender",
+};
 
 export const NowingSplitCanvas: React.FC<NowingSplitCanvasProps> = ({
 	workspaceId = "1",
@@ -254,9 +272,14 @@ export const NowingSplitCanvas: React.FC<NowingSplitCanvasProps> = ({
 
 	const handleReverseIcpSuccess = (presets: FilterPresets) => {
 		setIsReverseIcpOpen(false);
-		if (presets.min_fit_score) {
-			toast.success(`Đã kích hoạt bộ lọc ICP: Fit Score > ${presets.min_fit_score}`);
-		}
+		// Áp dụng preset ICP vào bộ lọc hiện tại (giống LeadsContent.handleApplyIcpPresets)
+		const platform = (presets.platforms?.[0] || "").toLowerCase().trim();
+		const mappedSource = PLATFORM_MAP[platform] || "all";
+		setSourceFilter(mappedSource);
+		// Matrix search matches the whole query as a phrase — chỉ dùng industry đầu
+		// tiên làm từ khoá để tránh join thành chuỗi không-thể-match.
+		setSearchQuery(presets.target_industries?.[0] || "");
+		toast.success("Đã áp dụng bộ lọc ICP vào danh sách leads");
 	};
 
 	const handleOpenCompanyGraph = (companyName: string) => {
@@ -265,14 +288,8 @@ export const NowingSplitCanvas: React.FC<NowingSplitCanvasProps> = ({
 	};
 
 	// Bulk action handlers
-
-	const handleExportLarkBase = () => {
-		toast.success(`Đang xuất ${selectedLeadIds.length} leads sang Lark Base & CSV...`);
-	};
-
-	const handleBulkZalo = () => {
-		toast.info(`Kích hoạt chiến dịch tiếp cận Zalo cho ${selectedLeadIds.length} leads.`);
-	};
+	// onExportLarkBase/onBulkZalo intentionally not passed: no real bulk
+	// Lark-push or Zalo-send API exists — don't render dead buttons.
 
 	// Mobile layout (< 768px): Tabbed switcher between Chat and Dynamic Canvas
 	if (isMobile && hasActiveThread) {
@@ -385,8 +402,6 @@ export const NowingSplitCanvas: React.FC<NowingSplitCanvasProps> = ({
 						selectedCount={selectedLeadIds.length}
 						selectedLeads={selectedLeads}
 						workspaceId={workspaceId}
-						onExportLarkBase={handleExportLarkBase}
-						onBulkZalo={handleBulkZalo}
 						onClearSelection={() => setSelectedLeadIds([])}
 						unlockedPhones={unlockedPhones}
 						onPhoneChange={handlePhoneChange}
@@ -468,6 +483,17 @@ export const NowingSplitCanvas: React.FC<NowingSplitCanvasProps> = ({
 						unlockedPhones={unlockedPhones}
 						onPhoneChange={handlePhoneChange}
 					/>
+					{/* Floating Bulk Action Bar (standalone /leads page) */}
+					{selectedLeadIds.length > 0 && (
+						<FloatingBulkActionBar
+							selectedCount={selectedLeadIds.length}
+							selectedLeads={selectedLeads}
+							workspaceId={workspaceId}
+							onClearSelection={() => setSelectedLeadIds([])}
+							unlockedPhones={unlockedPhones}
+							onPhoneChange={handlePhoneChange}
+						/>
+					)}
 				</div>
 			) : (
 			<>
@@ -552,15 +578,17 @@ export const NowingSplitCanvas: React.FC<NowingSplitCanvasProps> = ({
 					selectedCount={selectedLeadIds.length}
 					selectedLeads={selectedLeads}
 					workspaceId={workspaceId}
-					onExportLarkBase={handleExportLarkBase}
-					onBulkZalo={handleBulkZalo}
 					onClearSelection={() => setSelectedLeadIds([])}
 					unlockedPhones={unlockedPhones}
 					onPhoneChange={handlePhoneChange}
 				/>
 			)}
 
-			{/* Reverse ICP Modal */}
+			</>
+			)}
+
+			{/* Story 42.7: shared overlays — stay mounted in standalone mode so
+			    canvas callbacks (flyout, reverse-ICP, DNC, graph) open on /leads. */}
 			<ReverseIcpModal
 				isOpen={isReverseIcpOpen}
 				onClose={() => setIsReverseIcpOpen(false)}
@@ -574,19 +602,34 @@ export const NowingSplitCanvas: React.FC<NowingSplitCanvasProps> = ({
 				onClose={() => setIsDncOpen(false)}
 				workspaceId={String(workspaceId)}
 			/>
-			</>
-			)}
 
-			{/* Story 42.7: shared overlays — stay mounted in standalone mode so
-			    canvas callbacks (flyout, reverse-ICP, DNC, graph) open on /leads. */}
 			<LeadDetailFlyoutDrawer
 				lead={activeDrawerLead}
 				isOpen={activeDrawerLead !== null}
 				onClose={handleCloseDrawer}
 				workspaceId={workspaceId}
 				onOpenCompanyGraph={handleOpenCompanyGraph}
-				onReportInvalidPhone={(lead) => {
-					toast.info(`Đã mở báo cáo SĐT sai cho lead: ${lead.company_name}`);
+				onReportInvalidPhone={async (lead) => {
+					if (
+						!window.confirm(
+							`Báo SĐT sai cho ${lead.company_name}? 100% credits đã mở khóa sẽ được hoàn lại.`
+						)
+					)
+						return;
+					try {
+						const res = await leadsApiService.reportInvalidPhone(
+							workspaceId,
+							lead.id,
+							"Số điện thoại không liên lạc được (báo từ UI)"
+						);
+						toast.success(
+							res.refunded
+								? `Đã hoàn ${res.refund_amount_credits} credits vào ví`
+								: (res.message ?? "Đã ghi nhận báo cáo")
+						);
+					} catch {
+						toast.error("Báo cáo SĐT sai thất bại");
+					}
 				}}
 				unlockedPhone={activeDrawerLead ? unlockedPhones[activeDrawerLead.id] : undefined}
 				onPhoneChange={handlePhoneChange}

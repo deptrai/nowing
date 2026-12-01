@@ -25,15 +25,15 @@ Detection mechanism:
 import contextlib
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import redis
-from sqlalchemy import and_, or_, text
+from sqlalchemy import and_, or_, text, update
 from sqlalchemy.future import select
 
 from app.celery_app import celery_app
 from app.config import config
-from app.db import Document, DocumentStatus
+from app.db import Document, DocumentStatus, Log, LogLevel, LogStatus
 from app.notifications.persistence import Notification
 from app.tasks.celery_tasks import get_celery_session_maker, run_async_celery_task
 
@@ -74,6 +74,7 @@ def cleanup_stale_indexing_notifications_task():
     async def _both() -> None:
         await _cleanup_stale_notifications()
         await _cleanup_stale_document_processing_notifications()
+        await _cleanup_stale_log_entries()
 
     return run_async_celery_task(_both)
 
@@ -439,3 +440,52 @@ async def _cleanup_stuck_non_connector_documents(session, document_ids: list[int
             exc_info=True,
         )
         # Don't raise — let the rest of the cleanup continue
+
+
+# ===== Task Log (logs table) Cleanup =====
+
+# Log entries have no heartbeat of their own, so an entry still IN_PROGRESS
+# this long after creation is an orphan left by a worker crash/restart.
+# Generous bound: legit connector index runs take minutes, not hours.
+_STALE_LOG_AGE = timedelta(hours=6)
+
+
+async def _cleanup_stale_log_entries() -> None:
+    """Mark orphaned ``logs`` rows stuck in IN_PROGRESS as FAILED.
+
+    The /logs dashboard reads from the ``logs`` table (``TaskLoggingService``),
+    which has no heartbeat-based reaper — a killed worker leaves these rows in
+    IN_PROGRESS forever. Age-based reap is safe here because only ``created_at``
+    exists (no ``updated_at``), so the threshold must exceed any legitimate run.
+    """
+    async with get_celery_session_maker()() as session:
+        try:
+            cutoff = datetime.now(UTC) - _STALE_LOG_AGE
+            result = await session.execute(
+                update(Log)
+                .where(
+                    and_(
+                        Log.status == LogStatus.IN_PROGRESS,
+                        Log.created_at < cutoff,
+                    )
+                )
+                .values(
+                    status=LogStatus.FAILED,
+                    level=LogLevel.ERROR,
+                    message=STALE_SYNC_ERROR_MESSAGE,
+                )
+            )
+            await session.commit()
+            if result.rowcount:
+                logger.warning(
+                    f"Marked {result.rowcount} orphaned IN_PROGRESS task logs as failed "
+                    f"(older than {_STALE_LOG_AGE})"
+                )
+            else:
+                logger.debug("No stale in-progress task logs found")
+        except Exception as e:
+            logger.error(
+                f"Error cleaning up stale task logs: {e!s}",
+                exc_info=True,
+            )
+            await session.rollback()

@@ -1,0 +1,95 @@
+# Epic 11 — Telegram Automation & Bot
+
+[[entry]]
+id = 1
+type = "story"
+title = "Telegram Notification Foundation"
+description = '''
+To enable or disable Telegram notifications for automation runs and receive a clear message with a deep link when a run completes or fails,, để i can control whether Nowing messages me on Telegram and quickly review results without keeping the dashboard open.
+
+Acceptance criteria (v6):
+Given: a user has an active `ExternalChatBinding` for Telegram, When: they open User Settings, Then: a Telegram notification toggle is visible.
+
+Given: the Telegram notification toggle, When: a user turns it on or off, Then: the preference persists immediately; off stops future Telegram notifications but still creates an in-app `Notification`.
+
+Given: an `AutomationRun` reaches `succeeded` or `failed`, When: the run completes, Then: the system creates an in-app `Notification` of type `automation_run_complete`.
+
+Given: the user has an active Telegram binding and the preference is enabled, When: an `AutomationRun` completes, Then: a Telegram message is sent within 30 seconds; if no binding or the preference is off, only the in-app notification is created.
+
+Given: a Telegram completion message, When: it is generated, Then: success messages start with `✅ Automation '<name>' finished successfully`, failure messages start with `❌ Automation '<name>' failed` and include the first error line, the automation name is bold, the status is highlighted, and a deep link to `/dashboard/{workspace_id}/automations/{automation_id}/runs/{run_id}` is included.
+
+Given: a long completion message, When: it exceeds 4096 UTF-16 units, Then: it is split into multiple parts with a summary and link in the first part, and `RetryAfter` is handled; delivery failure does not fail the automation run.
+
+**Kỹ thuật (không phải AC):** Alembic migration thêm `notification_preferences` JSONB vào `User` (hoặc bảng riêng) (`AD-2`); endpoint `PATCH /api/v1/users/me/notification-preferences`; UI toggle trong `MessagingChannelsContent`; hook vào `app/automations/runtime/executor.py` sau `mark_succeeded`/`mark_failed`; dispatch gửi Telegram qua Celery task; reuse `NotificationService` + `TelegramAdapter` + `chunk_message` và rate-limit.
+'''
+verify = "a Telegram notification toggle is visible"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-1-telegram-notification-foundation"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Telegram Write-Back, Builder UI & Chat Resolution"
+description = '''
+A "Send Telegram message" action that authors a custom message and automatically resolves the right bot and chat,, để i can push results or alerts to Telegram without writing JSON or looking up chat IDs.
+
+Acceptance criteria (v6):
+Given: the automation builder adds a "Send Telegram message" action, When: the action is configured, Then: it is registered as `write_back_telegram` with params `text`, optional `chat_id`, `parse_mode` (default `Markdown`), `reply_markup`, optional `account_id`, and `use_system_bot` (default `true`).
+
+Given: an action with `use_system_bot=true` and no `account_id`, When: the step runs, Then: it uses the system bot; if `use_system_bot=false` and `account_id` is missing, the step fails with a clear error.
+
+Given: a resolved bot account, When: the step needs a default `chat_id`, Then: it resolves from the automation creator's active `ExternalChatBinding` for that account; it fails clearly if no binding and no explicit `chat_id` are provided.
+
+Given: a message with invalid Markdown or malformed `reply_markup`, When: the step sends it, Then: it falls back to plain text or no keyboard, and the run continues based on `on_failure` config.
+
+Given: a missing bot token or chat ID, When: the step runs, Then: it fails with a clear error and the automation run continues according to `on_failure`.
+
+Given: the builder action list, When: a user selects "Send Telegram message", Then: the UI shows fields for text, chat ID hint, and parse mode; the action serializes as `write_back_telegram` / `writeBackParams` provider `telegram`.
+
+**Kỹ thuật (không phải AC):** package `app/automations/actions/builtin/write_back_telegram/` (`definition.py`, `params.py`, `factory.py`, `invoke.py`); reuse `TelegramAdapter`; mở rộng `nowing_web/lib/automations/builder-schema.ts` và `app/dashboard/[workspace_id]/automations/components/builder/task-item.tsx`.
+'''
+verify = "it is registered as `write_back_telegram` with params `text`, optional `chat_id`, `parse_mode` (default `Markdown`), `reply_markup`, optional `account_id`, and `use_system_bot` (default `true`)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-2-telegram-write-back-builder-ui-chat-resolution"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Telegram Interactive Bot & Commands"
+description = '''
+Inline keyboards and `/status`, `/run` commands so I can view runs and trigger automations directly from the chat,, để i can take action without opening the dashboard.
+
+Acceptance criteria (v6):
+Given: a bot message with an `inline_keyboard` in `reply_markup`, When: `TelegramClient.send_message` or `edit_message` is called, Then: `url` buttons open the URL and `callback_data` buttons trigger a `callback_query`.
+
+Given: a malformed `reply_markup`, When: the bot sends or edits a message, Then: it falls back to a message without keyboard and logs a warning.
+
+Given: an inbound `callback_query` or `inline_message_id`, When: `TelegramAdapter.parse_inbound` processes it, Then: the callback is persisted and dispatched by `inbox_processor`.
+
+Given: a `view_run:` callback, When: it is dispatched, Then: the bot fetches run details and edits or sends a message with the run status.
+
+Given: a `rerun:` callback, When: it is dispatched, Then: the bot triggers the automation and replies with a confirmation.
+
+Given: any callback query, When: the bot finishes handling it, Then: it calls `answerCallbackQuery` to remove the loading spinner.
+
+Given: a user sends `/status`, When: the bot checks `Permission.AUTOMATIONS_READ`, Then: it returns the latest run or "No recent runs".
+
+Given: a user sends `/run <name>`, When: the bot checks `Permission.AUTOMATIONS_EXECUTE`, Then: it triggers the automation and replies "Run started..."; if the name is missing it lists available automations; if the automation does not exist it replies "Automation '<name>' not found".
+
+Given: an inbound command or callback, When: the bot resolves workspace context, Then: it respects workspace visibility, permissions, and unpaired onboarding state.
+
+**Kỹ thuật (không phải AC):** `TelegramClient` methods `answer_callback_query`, `edit_message_reply_markup`; `TelegramAdapter.edit_message` handles `inline:` peer prefix; `inbox_processor` callback dispatch; `app/gateway/telegram/commands.py` handlers; transient `AutomationTrigger(type=MANUAL)` + `launch_run`.
+'''
+verify = "`url` buttons open the URL and `callback_data` buttons trigger a `callback_query`"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-3-telegram-interactive-bot-commands"
+

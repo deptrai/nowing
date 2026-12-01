@@ -1,0 +1,146 @@
+# Epic 37 — Nowing Revenue Engine — Unified Outbound Workstation
+
+[[entry]]
+id = 1
+type = "story"
+title = "Proactive Intent Signal Radar (Background Ingestion & Telegram Stream Matcher)"
+description = '''
+A background daemon and stream listener that proactively scans hiring spikes, newly registered tax codes, and Telegram buy-requests,, để buying-intent leads are captured into the workspace matrix without requiring manual query triggers.
+
+Acceptance criteria (v6):
+- Given: `SignalDetectionService` (`app/lead_intelligence/signals/service.py`), When: Celery Beat task `scan_high_intent_companies_periodic` executes every 6 hours, Then: it scans hiring surges ($\ge 3$ new job postings in 7 days across TopCV/VietnamWorks) and newly incorporated tax codes from `masothue.com`/`dangkykinhdoanh.gov.vn`, persisting `SignalEvent` records with `intent_score >= 0.75`.
+- Given: Redis stream `stream:telegram:raw_events` (Epic 22), When: incoming messages pass the Aho-Corasick pre-filter and match purchase intent patterns ("cần tìm nhà cung cấp", "báo giá", "tìm agency", "thuê ngoài"), Then: the listener extracts contact details and creates an enriched `Lead` assigned round-robin to active workspace sales reps via `LeadAssignmentService`.
+- Given: a Telegram intent message containing NO extractable phone or email, When: processed, Then: the system creates an Unqualified Signal Lead with `status='pending_enrichment'` and does NOT deduct workspace credits.
+- And: background scanning enforces AD-115 budget caps: maximum 100 scans per workspace per day, pausing automatically if credit balance falls below 50 credits.
+'''
+verify = "it scans hiring surges ($\\ge 3$ new job postings in 7 days across TopCV/VietnamWorks) and newly incorporated tax codes from `masothue.com`/`dangkykinhdoanh.gov.vn`, persisting `SignalEvent` records with `intent_score >= 0.75`"
+covers = ["R126"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "37-1-proactive-intent-signal-radar-background-ingestion"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Vietnam Cultural Honorific & Relationship Tone Engine"
+description = '''
+The sequencer and auto-reply agent to dynamically select native Vietnamese honorific pronouns (Anh/Chị/Em/Quý đối tác) based on prospect seniority and estimated age,, để cold outreach and automated replies sound respectful, professional, and indistinguishable from an experienced local sales rep.
+
+Acceptance criteria (v6):
+- Given: an enriched prospect profile with title, birth year (from CCCD/MST), or education graduation year, When: `VietnamHonorificResolver` evaluates the contact using AD-116 deterministic rules, Then: it calculates age differential relative to the sender and resolves the address tuple (`Anh - Em`, `Chị - Em`, `Quý đối tác - Chúng tôi`).
+- And: the resolved honorific tuple is injected into the LLM context of `app/services/sequencer/services/executor.py` and `app/services/sequencer/inbound.py` under the `{salutation}` token.
+- And: if the prospect is identified as a foreign national or international domain, the engine defaults to standard English business honorifics (`Dear Mr./Ms. [Lastname]`).
+- And: if age or gender is ambiguous, the engine safely defaults to neutral professional business phrasing (`Quý anh/chị` or `Quý đối tác`).
+- And: outbound sequence execution is curfews-enforced: message dispatch strictly halts between 21:00 and 08:00 ICT in compliance with Decree 91/2020/NĐ-CP.
+'''
+verify = "it calculates age differential relative to the sender and resolves the address tuple (`Anh - Em`, `Chị - Em`, `Quý đối tác - Chúng tôi`)"
+covers = ["R127"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "37-2-vietnam-cultural-honorific-relationship-tone-engin"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Smart Meeting Booking Engine for Auto-Reply (Google & Lark Calendar)"
+description = '''
+The two-way AI auto-reply agent to extract my calendar availability and propose concrete meeting slots when a prospect shows interest,, để meetings are booked automatically into my calendar without back-and-forth scheduling ping-pong.
+
+Acceptance criteria (v6):
+- Given: connected Google Calendar or Lark Calendar OAuth credentials in Workspace Settings, When: `app/services/sequencer/inbound.py` detects positive meeting intent, Then: `CalendarAvailabilityService` queries free/busy slots across 5 upcoming business days, restricted to working hours (09:00–12:00, 13:30–17:30 ICT, Monday–Friday) with a 15-minute buffer before/after existing events.
+- And: proposed meeting slots are soft-locked in Redis with a 15-minute TTL per AD-117 to prevent double-booking across concurrent prospect conversations.
+- And: the AI auto-reply proposes exactly 2-3 specific time options formatted in ICT ("14:00 Thứ Ba" hoặc "10:00 Thứ Năm").
+- And: upon prospect confirmation, the agent creates the calendar event with Google Meet or Lark Video link, sends calendar invites to both parties, releases the Redis soft lock, and updates `Lead.status` to `meeting_scheduled` in the CRM pipeline.
+- And: if the prospect rejects proposed slots across 2 negotiation turns, the agent provides a direct calendar booking link and appends a `human_takeover_needed` tag.
+'''
+verify = "`CalendarAvailabilityService` queries free/busy slots across 5 upcoming business days, restricted to working hours (09:00–12:00, 13:30–17:30 ICT, Monday–Friday) with a 15-minute buffer before/after existing events"
+covers = ["R128"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "37-3-smart-meeting-booking-engine-for-auto-reply-google"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Zalo Desktop/Web Co-pilot Overlay in Nowing Lead Clipper"
+description = '''
+The Nowing Lead Clipper extension to detect open Zalo chats and provide a 1-click contextual prompt drawer,, để i can execute personalized outbound touches with human-in-the-loop control without risking account bans.
+
+Acceptance criteria (v6):
+- Given: the Nowing Lead Clipper Chrome extension is active, When: the user opens `chat.zalo.me` with an unlocked prospect phone number, Then: a floating action pill (36px) appears at the right edge, expanding on click into a 320px contextual flyout drawer.
+- And: the overlay fetches company context, recent intent signals, and recommended pitch scripts generated by Nowing.
+- And: clicking `Chèn tin nhắn` populates Zalo's active textbox via semantic selector (`div[contenteditable="true"]`, `div[role="textbox"]`) using standard `InputEvent` without background automated sending, ensuring zero account ban penalty per AD-118.
+- And: if the prospect phone number exists in the DNC Blacklist (Decree 91/2020/NĐ-CP), the extension displays a red warning banner and disables message insertion.
+- And: if the Zalo input already contains draft text, the extension prompts confirmation before overwriting or appends below.
+'''
+verify = "a floating action pill (36px) appears at the right edge, expanding on click into a 320px contextual flyout drawer"
+covers = ["R129"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "37-4-zalo-desktop-web-co-pilot-overlay-in-nowing-lead-c"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Sequencer-to-Artifact Integration (1-Click Mini-Pitch Portal Generator)"
+description = '''
+The sequencer to automatically trigger the Web Builder (Epic 27, để our outreach emails and messages feature a tailored, branded interactive value proposition.
+
+Acceptance criteria (v6):
+- Given: a cadence step configured with action `generate_pitch_portal`, When: the sequence scheduler executes for a prospect company, Then: it generates metadata rendered via unified multi-tenant SSR route `pitch.nowing.ai/[workspace_slug]/[lead_id]` per AD-119, with edge caching guaranteeing TTFB $< 100$ms.
+- And: the mini-pitch portal features prospect branding (logo, company name, industry benchmarks), a 30-second executive summary, an interactive ROI calculator, and an inline meeting booking CTA.
+- And: all dynamic prospect fields are sanitized against Stored XSS attacks (DOMPurify/HTML escaping).
+- And: the portal footer includes a verified "Yêu cầu xóa thông tin của tôi / Opt-out" link compliant with Decree 13/2023/NĐ-CP.
+- And: the generated unique URL is injected into template variable `{{pitch_portal_url}}` for inclusion in outreach copy.
+'''
+verify = "it generates metadata rendered via unified multi-tenant SSR route `pitch.nowing.ai/[workspace_slug]/[lead_id]` per AD-119, with edge caching guaranteeing TTFB $< 100$ms"
+covers = ["R130"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "37-5-sequencer-to-artifact-integration-1-click-mini-pit"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Realtime Prospect Engagement Tracker & Telegram Alert Bot Ping"
+description = '''
+Real-time notifications sent to my Telegram bot whenever a prospect opens their personalized mini-pitch portal or presentation slides,, để i can follow up at the exact moment of peak buyer engagement.
+
+Acceptance criteria (v6):
+- Given: an interactive pitch portal (`pitch.nowing.ai`), When: a prospect accesses the link, Then: a lightweight, cookieless beacon (`navigator.sendBeacon`) records dwell time, sections viewed, and device type.
+- And: per AD-120, a Redis cooldown lock (`lock:pitch_beacon:{lead_id}`) limits Telegram push alerts to at most 1 alert per 30 minutes; subsequent dwell time updates record silently to `LeadActivityTimeline`.
+- And: crawler user-agents (e.g. `facebookexternalhit`, `ZaloPC-crawler`) and sessions with dwell time $< 3$s are filtered out as preview pings.
+- And: eligible views trigger an instant Telegram alert to the assigned sales rep with dwell time, section read, and 1-click Zalo chat deep-link.
+'''
+verify = "a lightweight, cookieless beacon (`navigator.sendBeacon`) records dwell time, sections viewed, and device type"
+covers = ["R131"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "37-6-realtime-prospect-engagement-tracker-telegram-aler"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Hybrid Pricing Packaging UI & Auto-Refund Guarantee SLA"
+description = '''
+The web dashboard to display transparent hybrid pricing tiers (Starter, Professional, Business) with instant VietQR checkout and an automated refund guarantee for invalid contacts,, để pricing matches local willingness-to-pay and eliminates buyer hesitation.
+
+Acceptance criteria (v6):
+- Given: `/dashboard/[workspace_id]/buy-tokens`, When: the page renders, Then: it presents the 3 standard hybrid packages: Starter (990.000đ/tháng, 1.000 credits), Professional (2.490.000đ/tháng, 3.500 credits, 3 seats, highlighted), and Business (5.990.000đ/tháng, 10.000 credits, unlimited seats) with an interactive credit calculator slider.
+- And: selecting a tier opens a dynamic VietQR payment modal with a 10-minute countdown timer, credited automatically within 5 seconds of Napas bank transfer webhook receipt.
+- And: per AD-121, if an unlocked phone number programmatically returns `ZALO_USER_NOT_FOUND` or `TELCO_NUMBER_UNALLOCATED`, the 10 credits deducted are refunded immediately with an audited ledger entry `credit_refund_invalid_contact`.
+- And: the refund circuit breaker enforces a monthly cap of 15% of total unlocked leads per workspace (AD-110); requests exceeding this threshold route to the manual Admin Desk.
+'''
+verify = "it presents the 3 standard hybrid packages: Starter (990.000đ/tháng, 1.000 credits), Professional (2.490.000đ/tháng, 3.500 credits, 3 seats, highlighted), and Business (5.990.000đ/tháng, 10.000 credits, unlimited seats) with an interactive credit calculator slider"
+covers = ["R132"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "37-7-hybrid-pricing-packaging-ui-auto-refund-guarantee"
+

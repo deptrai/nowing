@@ -85,8 +85,8 @@ export const DynamicRightPanelCanvas: React.FC<DynamicRightPanelCanvasProps> = (
 	const [scraperSubTab, setScraperSubTab] = useState<"sources" | "accounts">("sources");
 
 	const creditsCount = useMemo(() => {
-		if (!currentUser) return 500;
-		const micros = currentUser.credit_micros_balance ?? 5_000_000;
+		const micros = currentUser?.credit_micros_balance;
+		if (micros == null) return null;
 		return Math.max(0, Math.floor(micros / 10_000));
 	}, [currentUser]);
 
@@ -286,17 +286,19 @@ export const DynamicRightPanelCanvas: React.FC<DynamicRightPanelCanvasProps> = (
 
 				{/* Right: Credits Badge & Mode Switcher */}
 				<div className="flex items-center gap-1.5 shrink-0 ml-2">
-					<div
-						data-testid="credit-balance-badge"
-						className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-pink-500/10 dark:bg-pink-500/20 text-pink-600 dark:text-pink-400 text-xs font-semibold border border-pink-500/20 shadow-2xs"
-						title={`Số dư khả dụng: ${((currentUser?.credit_micros_balance ?? 5_000_000) / 1_000_000).toFixed(2)} USD`}
-					>
-						<span>🌸</span>
-						<span className="font-mono font-bold">
-							{new Intl.NumberFormat("vi-VN").format(creditsCount)}
-						</span>{" "}
-						Credits
-					</div>
+					{creditsCount != null && (
+						<div
+							data-testid="credit-balance-badge"
+							className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-pink-500/10 dark:bg-pink-500/20 text-pink-600 dark:text-pink-400 text-xs font-semibold border border-pink-500/20 shadow-2xs"
+							title={`Số dư khả dụng: ${((currentUser?.credit_micros_balance ?? 0) / 1_000_000).toFixed(2)} USD`}
+						>
+							<span>🌸</span>
+							<span className="font-mono font-bold">
+								{new Intl.NumberFormat("vi-VN").format(creditsCount)}
+							</span>{" "}
+							Credits
+						</div>
+					)}
 
 					{/* Mini Mode Switcher */}
 					<div className="flex items-center bg-muted/80 p-0.5 rounded-md border border-border/60">

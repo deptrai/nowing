@@ -19,10 +19,11 @@ export function validatePromoCodeFormat(code: string): boolean {
 }
 
 export function formatCreditDisplay(micros: number): string {
-	const credits = micros / 40_000;
-	const vnd = (credits * 1_000).toLocaleString("vi-VN");
+	// 1 credit = $0.01 = 10_000 micro-USD (canonical rate, see MissionControlWidget).
+	const credits = micros / 10_000;
+	const vnd = Math.round((credits * 25_400) / 100).toLocaleString("vi-VN");
 	const usd = (micros / 1_000_000).toFixed(2);
-	return `${credits.toLocaleString()} Credits (${vnd}đ / $${usd})`;
+	return `${credits.toLocaleString("vi-VN")} Credits (${vnd}đ / $${usd})`;
 }
 
 export function PromoCodeClaimCard() {

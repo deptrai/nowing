@@ -1,0 +1,644 @@
+# Epic 21 — Lead Gen Intelligence `[in-progress]` *(umbrella
+
+[[entry]]
+id = 1
+type = "story"
+title = "Intent Signal Detection"
+description = '''
+To detect buying signals from target companies and market posts (funding, hiring surges, tech stack changes, executive moves, social buy/sell requests),, để i can reach out at the exact moment of highest conversion intent.
+
+Acceptance criteria (v6):
+- Given: a monitored company or social feed in workspace, When: signals are detected, Then: funding events, job postings, tech stack changes, and executive moves are surfaced with `signal_type`, `confidence` (float 0.0–1.0), `source_url`, and `detected_at` timestamp.
+- Given: a signal is detected, When: stored, Then: it writes a `SignalEvent` row (with `id: UUID`, `workspace_id`, `client_id`) and a redacted `Memory` row of type `semantic` with tag `lead_signal` and `source_uuid: UUID`, `source_entity_type: 'signal_event'` (AD-44).
+- Given: a signal trigger is configured, When: it fires, Then: it uses an AD-33 `AlertRule` template with `capability_id` set to a registered signal capability (e.g. `funding.signal`, `hiring.signal`) and `notification_channels` (`in_app`, `telegram`, `email`).
+- Given: a signal scan runs, When: metered, Then: LLM token costs go to `TokenUsage`, and the business scan event writes to `BillingEvent` with `usage_type = "signal_scan"`.
+
+_FR-63 · AD-31 · AD-33 · AD-37 · AD-44_
+'''
+verify = "funding events, job postings, tech stack changes, and executive moves are surfaced with `signal_type`, `confidence` (float 0.0–1.0), `source_url`, and `detected_at` timestamp"
+covers = ["R29"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-1-intent-signal-detection"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Lead Scoring & Prioritization"
+description = '''
+Leads automatically scored and ranked by conversion likelihood (Fit Score & Intent Score),, để my team focuses attention on the highest-value prospects.
+
+Acceptance criteria (v6):
+- Given: a lead list, When: scored by `LeadScoringService`, Then: each lead receives a composite score ($0.0 \le \text{Score} \le 100.0$) calculated as: $\text{Composite} = 0.5 \times \text{FitScore} + 0.5 \times \text{IntentScore}$.
+- Given: computed scores, When: displayed on UI, Then: badges render in 3 color tiers (`🟩 Hot >= 80`, `🟨 Warm 50-79`, `⬜ Cold < 50`) with inline breakdown factors in a clickable popover.
+- Given: a score calculation completes, When: persisted, Then: it writes a `LeadScore` row (`id: UUID`, `workspace_id`, `client_id`, `factors_json`, `computed_at`) and records a `BillingEvent` row with `usage_type = "lead_scoring"`.
+- Given: vector search is unavailable, When: scoring runs, Then: it falls back to heuristic rule-based firmographic scoring without failing the request.
+
+_FR-64 · AD-31 · AD-38 · AD-42_
+'''
+verify = "each lead receives a composite score ($0.0 \\le \\text{Score} \\le 100.0$) calculated as: $\\text{Composite} = 0.5 \\times \\text{FitScore} + 0.5 \\times \\text{IntentScore}$"
+covers = ["R30"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-2-lead-scoring-prioritization"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Vietnam Phone & Contact Waterfall Engine"
+description = '''
+A multi-tiered phone resolution engine that unlocks hidden mobile numbers from scraped listings with real-time verification and auto-refund SLA,, để i obtain verified, callable phone numbers without wasting credits on dead contacts.
+
+Acceptance criteria (v6):
+- Given: a raw lead or scraped property listing (Batdongsan, Muaban, Chotot), When: phone resolution is triggered, Then: `PhoneWaterfallEngine` executes a 3-tier fallback sequence:
+  1. *Tier 1 (Batdongsan/Muaban Token Pool):* Uses internal session token pool with Redis Mutex rotation (`batdongsan:token:{id}`) to decode masked phone numbers (`0908 123 ***` $\to$ `0908 123 456`).
+  2. *Tier 2 (Chotot Mobile API):* Fallbacks to Chotot Mobile API `/v1/public/ad-listing/{id}?phone=true` with device UUID spoofing.
+  3. *Tier 3 (Zalo UID & Carrier Prefix Verification):* Validates carrier prefix (Viettel, VNPT, Mobi) and performs passive HLR/Zalo verification.
+- Given: successful phone resolution, When: contact is stored, Then: raw phone is encrypted via AES-256 in `VerifiedContact` table (PII Vault, AD-25) and masked in standard API responses (`0908***456`).
+- Given: phone resolution succeeds, When: billed, Then: it debits 1.5 credits (1,500đ) into `BillingEvent` with `usage_type = "contact_enrichment"`. If all tiers fail, 0 credits are debited.
+- Given: a user reports a dead/disconnected number within 24h, When: verified, Then: `BillingService.auto_refund_lead()` refunds 100% credits back to `User.credit_micros_balance` and marks the number `invalid`.
+
+**Validation & Testing:**
+- Unit test: `test_waterfall_failover_circuit.py` — verifies transition Tier 1 $\to$ Tier 2 $\to$ Tier 3.
+- Unit test: `test_pii_encryption_at_rest.py` — asserts phone is encrypted in DB and redacted in logs.
+- Integration test: `test_auto_refund_credit_ledger.py` — verifies credit refund on dead number report.
+
+_FR-65 · AD-25 · AD-31 · AD-36 · AD-42 · Nghị định 13/2023/NĐ-CP_
+'''
+verify = "`PhoneWaterfallEngine` executes a 3-tier fallback sequence:"
+covers = ["R31"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-3-vietnam-phone-contact-waterfall-engine"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Outbound Prospecting Automation & Panel"
+description = '''
+To create multi-step outbound email sequences connected to dynamic lead lists in a 2-panel split interface,, để i can scale personalized outreach while tracking live delivery, open, and reply rates.
+
+Acceptance criteria (v6):
+- Given: a lead list, When: a sequence is created, Then: it uses independent Bounded Context tables (`Sequence`, `SequenceStep`, `SequenceEnrollment`, `SequenceEvent`, `SequenceRun`) with `id: UUID`, `workspace_id`, `client_id` (AD-39, not polluting `automations` table).
+- Given: step execution, When: personalized emails are sent via Amazon SES / SMTP, Then: Jinja template renders lead attributes (name, company, property details) and records `BillingEvent` (`usage_type = "email_send"`).
+- Given: inbound email replies, When: received via SES webhook / IMAP idle, Then: `ReplyClassifier` detects positive replies and dispatches instant notifications to user's Telegram / In-app inbox.
+
+_FR-66 · AD-31 · AD-33 · AD-39 · AD-42_
+'''
+verify = "it uses independent Bounded Context tables (`Sequence`, `SequenceStep`, `SequenceEnrollment`, `SequenceEvent`, `SequenceRun`) with `id: UUID`, `workspace_id`, `client_id` (AD-39, not polluting `automations` table)"
+covers = ["R32"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-4-outbound-prospecting-automation-panel"
+
+[[entry]]
+id = 5
+type = "story"
+title = "CRM Integration & Lark Base / Google Sheets 1-Click Sync"
+description = '''
+To sync lead data bi-directionally with HubSpot, Salesforce, Lark Base, and Google Sheets,, để reps work seamlessly within their existing company workflows.
+
+Acceptance criteria (v6):
+- Given: an authorized CRM connection, When: lead data changes, Then: `CrmSyncService` executes read-first deduplication before pushing records to prevent overwriting existing CRM data (AD-40).
+- Given: a user triggers "Export to Lark Base / Google Sheets", When: processed by Celery worker, Then: it batches rows (500 records/chunk) with column type mapping (Text, Phone, SingleSelect, Email) using idempotency header `X-Nowing-Sync-Id`.
+- Given: local Vietnam CRMs (Pancake, Haravan, KiotViet, Getfly), When: configured, Then: webhook payloads are dispatched on lead status update events.
+
+_FR-67 · AD-3 · AD-31 · AD-40_
+'''
+verify = "`CrmSyncService` executes read-first deduplication before pushing records to prevent overwriting existing CRM data (AD-40)"
+covers = ["R33"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-5-crm-integration-lark-base-google-sheets-1-click-sy"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Vietnam Outbound Automation"
+description = '''
+1-click Zalo outreach assistance and Telegram notifications for high-intent leads,, để i can communicate with prospects on Vietnam's primary messaging channels (85%+ open rate) safely without account ban risks.
+
+Acceptance criteria (v6):
+- Given: a verified lead with phone number, When: SDR clicks `[ 💬 Nhắn Zalo ]` in UI, Then: the client opens direct deep-link `https://zalo.me/{phone}` with AI pre-composed personalized greeting message based on listing details (Assisted Outbound Co-pilot mode, 100% ToS compliant).
+- Given: an enterprise workspace with connected Zalo OA, When: official transactional/meeting notifications are triggered, Then: backend sends official ZNS (Zalo Notification Service) templates via Zalo OpenAPI.
+- Given: a lead showing positive buying signal or reply, When: triggered, Then: Telegram Bot sends instant rich alert with inline action buttons (`[ Xem Lead ]`, `[ Gọi ngay ]`).
+
+_FR-68 · AD-31 · AD-41 · AD-SOC-7_
+'''
+verify = "the client opens direct deep-link `https://zalo.me/{phone}` with AI pre-composed personalized greeting message based on listing details (Assisted Outbound Co-pilot mode, 100% ToS compliant)"
+covers = ["R34"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-6-vietnam-outbound-automation"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Outcome-Based Pricing & Transparent Credit Ledger"
+description = '''
+A transparent economic model with $0 cost for AI Chat & Sequencer and pay-as-you-go credits for verified leads and booked meetings,, để software costs directly reflect business value generated.
+
+Acceptance criteria (v6):
+- Given: any workspace, When: using AI Chat, transforming tables, creating sequences, or exporting CSVs, Then: cost is 0 credits ($0.00).
+- Given: enrichment or outcome events, When: recorded, Then: `BillingEvent` debits `User.credit_micros_balance`:
+  - Verified Phone Unlock: 1.5 credits (1,500đ / $0.06).
+  - Deep Research Dossier: 5.0 credits (5,000đ / $0.20).
+  - Qualified Meeting Booked (`OutcomeEvent`): 50.0 credits (50,000đ / $2.00).
+- Given: the usage dashboard, When: viewed, Then: it renders real-time donut & bar charts breakdown by service (`AI Generation`, `Web Search`, `Social Media`, `Phone Waterfall`) with `[ 🎁 Claim Promo Code ]` input.
+
+_FR-69 · AD-8 · AD-10 · AD-31 · AD-42_
+'''
+verify = "cost is 0 credits ($0.00)"
+covers = ["R67"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-7-outcome-based-pricing-transparent-credit-ledger"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Social Ingress via Medirus Integration — Foundation"
+description = '''
+A foundation to ingest social posts via Medirus (`/Users/luisphan/Documents/GitHub/Medirus`),, để i can capture real-time conversations and extract contact numbers without building scrapers from scratch.
+
+Acceptance criteria (v6):
+As a B2B sales development representative or real estate investor,
+I want a foundation to ingest social posts via Medirus (`/Users/luisphan/Documents/GitHub/Medirus`),
+So that I can capture real-time conversations and extract contact numbers without building scrapers from scratch.
+- PostgreSQL schema `social_monitored_targets` and `social_posts` with unique constraint `(platform, external_post_id)`.
+- `SocialEntityExtractor` for Vietnamese phone/price/location/intent extraction (50ms ReDoS timeout).
+- Redis Stream `stream:social:raw_posts` producer from Python `MedirusSocialAdapter`.
+- Unit and integration tests for regex and Redis stream.
+- StreamableHTTP MCP transport (21.8a).
+- Redis Stream consumer Celery wiring (21.8b).
+- Multi-domain social target expansion (21.8c).
+- Universal scrape target mapper (21.8d).
+- Per-account proxy and cookie binding (21.8e).
+- Medirus governance and health integration (21.8f).
+- Unit test: `test_obfuscated_phone_regex.py` — verifies extraction of 10+ obfuscated VN phone variants.
+- Unit test: `test_phone_regex_redos_safety.py` — asserts execution $\le 50$ms on pathological input strings.
+- Integration test: `test_social_redis_stream.py` — verifies Redis Stream producer and consumer.
+_AD-SOC-1 · AD-SOC-2 · AD-SOC-4 · AD-SOC-5 · AD-SOC-6 · AD-SOC-7_
+---
+'''
+verify = "PostgreSQL schema `social_monitored_targets` and `social_posts` with unique constraint `(platform, external_post_id)`."
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-8-social-ingress-via-medirus-integration-foundation"
+
+[[entry]]
+id = "8a"
+type = "story"
+title = "Medirus Universal Ingress Productionization"
+description = '''
+Medirus social ingress to run over MCP streamable-http, support every configured platform, process the Redis stream end-to-end, and expose health/governance telemetry,.
+
+Acceptance criteria (v6):
+1. Given: `MEDIRUS_MCP_URL`, `MEDIRUS_MCP_API_KEY`, `MEDIRUS_CONSUMER_ID` configured, When: the adapter runs, Then: it uses `mcp.client.streamable_http.streamablehttp_client` with Bearer auth and `X-Consumer-Id` headers, and reuses sessions across calls.
+2. Given: a tool call, When: Medirus returns JSON, Then: the client parses `success`, `data`, `meta` (incl. `datasetArtifactPath`), and `summary` correctly, and empty/non-JSON responses degrade safely.
+3. Given: `XACT_4291`, `PROXY_EXHAUSTED`/`XACT_5030`, `ACCOUNT_HIBERNATION`, `XACT_4010`, `XACT_5000`, When: they occur, Then: the client raises `MedirusMcpError` with `code`, `retry_after`, `suggested_action`; the scheduler retries 4291 after `retry_after`, pauses target on hibernation/proxy exhaustion, and stops on auth expired.
+4. Given: messages in `stream:social:raw_posts`, When: Celery beat enqueues `process_social_stream` every 30 seconds, Then: the consumer group `social_processors` persists posts to `SocialPost`, creates `Lead` for high-intent posts, evaluates `AlertRule`, ACKs, and DLQs failures.
+5. Given: `POST /workspaces/{id}/social-monitored-targets`, When: any supported platform is used, Then: it is accepted and persisted. Supported: `facebook_group`, `facebook_page`, `twitter_keyword`, `twitter_user`, `tiktok_hashtag`, `chotot_category`, `shopee_keyword`, `topcv_search`, `vietnamworks_search`, `linkedin_company`, `batdongsan_category`, `masothue_lookup`, `b2b_registry_search`.
+6. Given: an existing target, When: `GET`/`PATCH`/`DELETE` endpoints are called, Then: the operation succeeds with workspace-scoped tenancy and permission check.
+7. Given: a `SocialMonitoredTarget`, When: `UniversalScrapeTargetMapper.map(target)` runs, Then: it returns `(tool_name, arguments)` for the matching Medirus tool (Facebook/Twitter named tools or `x_scrape` for VN domains; fallback to `x_crawl_post`).
+8. Given: a target with `account_id`/`proxy_url`, When: the scheduler runs, Then: the request includes those values; fallback to `MEDIRUS_FACEBOOK_ACCOUNT_ID` or `x_facebook_list_accounts`; bindings stored in `medirus_proxy_bindings`.
+9. Given: admin telemetry, When: `x_governor_status` and `x_admin_stream_metrics` are called, Then: health/proxy/quota and stream lag metrics are returned; and `x_admin_stream_alerts` breaches send admin Telegram/Email alerts.
+10. Given: the implementation complete, Then: unit/integration tests cover transport, error matrix, mapper, stream end-to-end, and an opt-in MCP smoke test.
+
+**Validation & Testing:**
+- Unit test: `test_medirus_mcp_client.py` — session reuse, auth headers, envelope parsing, error codes.
+- Unit test: `test_medirus_mapper.py` — all 13 platforms return correct tool/args.
+- Integration test: `test_social_redis_stream.py` — producer/consumer end-to-end.
+- Optional smoke: `test_medirus_mcp_smoke.py` — live daemon `list_tools()`.
+
+**Status:** `[ready-for-dev]`
+
+_AD-SOC-1 · AD-SOC-2 · AD-SOC-3 · AD-SOC-4 · AD-SOC-5 · AD-SOC-6 · AD-SOC-7 · AD-SOC-8 · AD-SOC-9 · AD-SOC-10 · AD-SOC-11 · TRINITY-4_
+'''
+verify = "it uses `mcp.client.streamable_http.streamablehttp_client` with Bearer auth and `X-Consumer-Id` headers, and reuses sessions across calls"
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-8a-medirus-universal-ingress-productionization"
+
+[[entry]]
+id = "8b"
+type = "story"
+title = "Redis Stream Consumer Celery Wiring"
+description = '''
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Registers `process_social_stream` as Celery beat task.
+
+Acceptance criteria (v6):
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Registers `process_social_stream` as Celery beat task.
+_AD-SOC-4 · AD-SOC-6 · AD-SOC-7_
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-8b-redis-stream-consumer-celery-wiring"
+
+[[entry]]
+id = "8c"
+type = "story"
+title = "Multi-Domain Social Target Expansion"
+description = '''
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Expands platform enum to 13+ platforms.
+
+Acceptance criteria (v6):
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Expands platform enum to 13+ platforms.
+_AD-SOC-9 · AD-SOC-1_
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-8c-multi-domain-social-target-expansion"
+
+[[entry]]
+id = "8d"
+type = "story"
+title = "Universal Scrape Target Mapper"
+description = '''
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Maps `SocialMonitoredTarget` to Medirus tool and arguments.
+
+Acceptance criteria (v6):
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Maps `SocialMonitoredTarget` to Medirus tool and arguments.
+_AD-SOC-9 · AD-SOC-4_
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-8d-universal-scrape-target-mapper"
+
+[[entry]]
+id = "8e"
+type = "story"
+title = "Per-Account Proxy and Cookie Binding"
+description = '''
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Per-account Medirus account and proxy binding.
+
+Acceptance criteria (v6):
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Per-account Medirus account and proxy binding.
+_AD-SOC-3 · AD-SOC-11_
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-8e-per-account-proxy-and-cookie-binding"
+
+[[entry]]
+id = "8f"
+type = "story"
+title = "Medirus Governance and Health Integration"
+description = '''
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Admin telemetry and alert hooks.
+
+Acceptance criteria (v6):
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. Admin telemetry and alert hooks.
+_AD-SOC-11 · AD-SOC-7_
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-8f-medirus-governance-and-health-integration"
+
+[[entry]]
+id = "8g"
+type = "story"
+title = "Medirus MCP Chat Connector"
+description = '''
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. MCP chat connector integration.
+
+Acceptance criteria (v6):
+*Status: done.* Consolidated into 21.8a; kept for historical traceability. MCP chat connector integration.
+_AD-SOC-1 · AD-SOC-4_
+---
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-8g-medirus-mcp-chat-connector"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Executive Decision Maker Mapping & B2B Lead Outreach"
+description = '''
+To identify C-Level executives and HR leaders of expanding companies,, để i can initiate personalized outreach and CRM synchronization.
+
+Acceptance criteria (v6):
+- Given: a target company (`company_slug` or company name), When: `LinkedInCompanyService.enrich_executives()` runs, Then: it executes public Google SERP dorking (`site:linkedin.com/in/ "Company" ("CEO" OR "Director" OR "Founder")`) avoiding login wall, extracting public professional leadership profiles into `linkedin_companies.decision_makers JSONB` in strict compliance with Nghị định 13/2023/NĐ-CP.
+- Given: an AI Agent session, When: calling `linkedin_lookup_company_executives(company_name)` or `social_search_posts(platform, intent, keyword)`, Then: verified leadership names, titles, and public contact signals are returned.
+
+_AD-LI-4 · AD-LI-6_
+'''
+verify = "it executes public Google SERP dorking (`site:linkedin.com/in/ \"Company\" (\"CEO\" OR \"Director\" OR \"Founder\")`) avoiding login wall, extracting public professional leadership profiles into `linkedin_companies.decision_makers JSONB` in strict compliance with Nghị định 13/2023/NĐ-CP"
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-9-executive-decision-maker-mapping-b2b-lead-outreach"
+
+[[entry]]
+id = 10
+type = "story"
+title = "1-Click Reverse-ICP from Website / Project URL"
+description = '''
+To paste my website domain or a real estate project link and have Nowing automatically generate the Ideal Customer Profile (ICP), search filters, and lead table,, để i can launch targeted lead discovery in under 10 seconds without manual prompt writing.
+
+Acceptance criteria (v6):
+- Given: a valid URL (e.g. `vinhomes.vn`, `topcv.vn`, or project landing page), When: `ReverseIcpService.analyze_url(url)` executes, Then: `FastCrawler` extracts OpenGraph tags, schema JSON-LD, and hero content within 2.5s.
+- Given: extracted metadata, When: processed by `LLMBundle`, Then: it generates `ReverseIcpResponse`: Value Proposition, 3 Target Buyer Personas (Title, Industry, Company size), Suggested Search Queries, Negative Keywords, and Auto-configured Filter Presets.
+- Given: generated ICP response, When: returned to frontend, Then: the UI auto-populates the Multi-Table filter bar and pre-fills the chat prompt box with ready-to-run discovery tasks.
+
+_FR-80 · AD-31 · AD-37_
+'''
+verify = "`FastCrawler` extracts OpenGraph tags, schema JSON-LD, and hero content within 2.5s"
+covers = ["R91"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-10-1-click-reverse-icp-from-website-project-url"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Actionable Turn Dispatches"
+description = '''
+AI responses to include contextual 1-click execution chips (Suggested Action Pills),, để i can advance lead workflows (decode numbers, trigger Zalo drafts, find similar leads) with zero typing friction.
+
+Acceptance criteria (v6):
+- Given: any discovery or scraper chat turn completion, When: `ChatOrchestrator` emits response stream, Then: it appends structured JSON `suggested_actions`: array of `{ id, label, icon, action_type, prompt_template, cost_credits, payload }` (max 3 pills).
+- Given: action pills rendered below chat bubble, When: user clicks a pill (e.g. `[ 📱 Giải mã 9 SĐT (13.5 credits) ]`), Then: frontend dispatches the linked action immediately without requiring user re-typing.
+- Given: action execution, When: table rows update via Zero-cache, Then: newly affected cells flash a brief green pulse highlight (`1s ease-out`).
+
+_FR-81 · AD-31 · UX-Contract-Lead-Panel_
+'''
+verify = "it appends structured JSON `suggested_actions`: array of `{ id, label, icon, action_type, prompt_template, cost_credits, payload }` (max 3 pills)"
+covers = ["R92"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-11-actionable-turn-dispatches"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Viral Social Outbound Co-pilot"
+description = '''
+AI to analyze high-performing viral posts in my industry across Facebook, X, and TikTok, learn my voice, and rewrite proven formats into original lead-magnet posts,, để i can build an organic inbound lead engine alongside outbound prospecting.
+
+Acceptance criteria (v6):
+- Given: user's social profile handle or sample writings in `Content Mode`, When: `VoiceProfileLearner` runs, Then: it analyzes tone, sentence structure, hook patterns, and vocabulary, saving a `VoiceProfile` record in Knowledge Base (`tag: "voice_profile"`).
+- Given: industry niche keywords, When: `ViralPostAnalyzer` queries Medirus feed, Then: it identifies outlier posts (engagement $\ge 3\times$ author baseline), categorizes "Why it worked" (`contrarian_hook`, `story_shift`, `value_list`), and generates draft variations matching user's voice.
+- Given: generated post draft, When: presented on UI, Then: the user reviews, edits, and copies the post (Human-in-the-loop: AI never auto-posts to user's personal account).
+
+_FR-82 · AD-SOC-1 · AD-SOC-6_
+'''
+verify = "it analyzes tone, sentence structure, hook patterns, and vocabulary, saving a `VoiceProfile` record in Knowledge Base (`tag: \"voice_profile\"`)"
+covers = ["R93"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-12-viral-social-outbound-co-pilot"
+
+[[entry]]
+id = 13
+type = "story"
+title = "Multi-Table Tabs & Send/Export Hub"
+description = '''
+A browser-tabbed spreadsheet interface supporting multiple simultaneous lead tables with live Zero-cache sync and multi-format export,, để i can switch between property types, industries, and candidate lists without losing filter state.
+
+Acceptance criteria (v6):
+- Given: a workspace with multiple lead tables, When: user opens the workspace, Then: the top toolbar renders scrollable tabs (`TableTabs`), persisting active tab ID in URL query parameter `?table={id}`.
+- Given: active table view, When: backend streams new leads from scrapers, Then: Zero-cache (`zero.nowing.net`) updates the reactive table grid with sub-100ms latency without full-page reload.
+- Given: table export, When: clicking `Send & Export ⌄`, Then: options modal allows: (1) `Download CSV`, (2) `Sync to Lark Base`, (3) `Sync to Google Sheets`, (4) `Share Read-only Team Link`.
+
+_FR-83 · AD-31 · AD-40 · Zero-Cache-Publication_
+'''
+verify = "the top toolbar renders scrollable tabs (`TableTabs`), persisting active tab ID in URL query parameter `?table={id}`"
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-13-multi-table-tabs-send-export-hub"
+
+[[entry]]
+id = 14
+type = "story"
+title = "Smart Whitelist & Do-Not-Call (DNC) Compliance Engine"
+description = '''
+To manage Do-Not-Call / Exclusion lists for contacts and domains with CSV bulk import,, để nowing automatically blocks outreach to existing clients, competitors, and opt-out leads, ensuring strict compliance with Decree 91/2020/NĐ-CP.
+
+Acceptance criteria (v6):
+- Given: a workspace DNC list, When: importing CSV or adding individual phone/email/domain, Then: records are persisted in `workspace_dnc_records` with fields `(workspace_id, entity_type, entity_value, reason, added_by_user_id)`.
+- Given: an active Outbound Sequence, AI Agent session, or phone decode action, When: a candidate lead matches any DNC rule, Then: the outreach action is immediately aborted with status `blocked_by_dnc`, and 0 credits are charged.
+- Given: customer right-to-delete requests (Decree 13/2023/NĐ-CP), When: admin invokes `DELETE /api/leads/{id}/pii`, Then: all raw PII records are permanently purged within 60s while preserving anonymous aggregated analytical metrics.
+
+_FR-84 · AD-25 · AD-31 · Nghị định 91/2020/NĐ-CP · Nghị định 13/2023/NĐ-CP_
+'''
+verify = "records are persisted in `workspace_dnc_records` with fields `(workspace_id, entity_type, entity_value, reason, added_by_user_id)`"
+covers = ["R94"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-14-smart-whitelist-do-not-call-dnc-compliance-engine"
+
+[[entry]]
+id = 15
+type = "story"
+title = "Unified Multi-Source AI Lead Generation Orchestrator & Universal Scraper Adapters"
+description = '''
+To describe my target prospect in natural language in the chat,, để nowing's AI Orchestrator automatically plans and triggers parallel searches across ALL available scrapers (Batdongsan, Chợ Tốt, TopCV, ITviec, Masothue, Mua Sắm Công, Facebook Groups, Twitter, Telegram, Google SERP), deduplicates results, enriches verified phone numbers, and streams a structured Lead Table in real-time.
+
+Acceptance criteria (v6):
+- Given: the multi-source scraper ecosystem, When: `LeadSourceAdapter` abstract base class is defined, Then: it enforces 3 standardized methods: `search_leads(workspace_id, query)`, `normalize_lead(raw_record)`, and `extract_contact_candidates(raw_record)`.
+- Given: existing implemented scrapers, When: retrofitted, Then: 5 concrete adapters are implemented and registered into `LeadSourceAdapterRegistry`:
+  1. `BatdongsanLeadAdapter` (Batdongsan.com.vn & Muaban.net BĐS)
+  2. `ChototLeadAdapter` (Chợ Tốt Nhà, BĐS, Xe, Đồ điện tử)
+  3. `JobMarketLeadAdapter` (TopCV & ITviec recruitment postings)
+  4. `EnterpriseProcurementLeadAdapter` (Masothue & Cổng Mua Sắm Công)
+  5. `SocialLeadAdapter` (Facebook Groups & Twitter Feed via Medirus)
+- Given: a chat prompt (e.g. *"Tìm 30 công ty IT tại Hà Nội và 20 môi giới BĐS Cầu Giấy"*), When: `LeadGenOrchestrator` executes, Then: it decomposes the query into sub-tasks and invokes all relevant scraper adapters concurrently via `asyncio.gather(return_exceptions=True)`.
+- Given: raw multi-source streams, When: ingested, Then: `EntityDeduplicationService` unifies duplicates by Phone/Email/TaxID into standard `Lead` records.
+- Given: lead creation, When: persisted, Then: Zero-cache (`zero.nowing.net`) streams rows directly into the active Table tab with cell highlight animation.
+
+_FR-85 · AD-31 · AD-37 · AD-44_
+'''
+verify = "it enforces 3 standardized methods: `search_leads(workspace_id, query)`, `normalize_lead(raw_record)`, and `extract_contact_candidates(raw_record)`"
+covers = ["R95"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-15-unified-multi-source-ai-lead-generation-orchestrat"
+
+[[entry]]
+id = 16
+type = "story"
+title = "Nowing Split-View Canvas & Workspace Modernization"
+description = '''
+A 2-panel split canvas (340px Chat Co-pilot on the left + Resizable Dynamic Canvas on the right) with Mint Green theme, Sọc Caro grid background, bi-directional context sync, and 100% production-ready real APIs,, để i can interactively chat with AI while inspecting, filtering, and managing real-time leads, research reports, and automations simultaneously without placeholder mocks.
+
+Acceptance criteria (v6):
+- Given: `/dashboard/[workspace_id]/new-chat/[[...chat_id]]`, When: loaded, Then: it renders a Split-View (Chat Left + Dynamic Canvas Right) with a draggable divider (`cursor: col-resize`), double-click reset to 340px, and full-screen toggle.
+- Given: the visual system, When: rendered, Then: it applies CSS Design Tokens: Emerald `#10B981`, Sọc Caro Grid Paper background, font `Plus Jakarta Sans` and `JetBrains Mono` numbers with proportional sizing (13.5px body, 11px uppercase headers, h-10 row height).
+- Given: user navigation, When: clicking the 4-Mode Switcher, Then: the canvas switches smoothly between `Leads Matrix`, `Research Studio`, `Automation Flow`, and `Scraper Health` without losing chat history.
+- Given: real features integration, When: interacted with, Then: Credits balance dynamically tracks `currentUserAtom`, Empty State renders 1-click Quickstart Action cards, Research Studio exports real `.md` downloads and printable PDF, and Scraper / Automation tabs connect to live backend APIs.
+
+_FR-86 · AD-31 · UX-Contract-Lead-Panel_
+'''
+verify = "it renders a Split-View (Chat Left + Dynamic Canvas Right) with a draggable divider (`cursor: col-resize`), double-click reset to 340px, and full-screen toggle"
+covers = ["R101"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-16-nowing-split-view-canvas-workspace-modernization"
+
+[[entry]]
+id = 17
+type = "story"
+title = "Complete Origami Landing Page & Public Site Transformation"
+description = '''
+A world-class, clean, editorial-style Landing Page with 10 full sections, interactive 3-tab product demo, 12 verticals menu, and clear $0 pricing,, để i immediately understand Nowing's value proposition as Vietnam's #1 AI Lead Intelligence Platform.
+
+Acceptance criteria (v6):
+- Given: `nowing_web/app/(home)/page.tsx`, When: deployed, Then: it replaces the old homepage with the 10-section structure from `landing-page.html`:
+  - Section 1: Hero Header with Mint Origami Logo, Badge, Sọc Caro background.
+  - Section 2: Interactive 3-Tab Product Showcase (`Lead Generation`, `Data Enrichment`, `Viral Content`).
+  - Section 3: Value Metrics & Live Data Feed Counter.
+  - Section 4: 12 Industry Verticals Grid (BĐS, Tuyển dụng, Bán sỉ, F&B, Logistics...).
+  - Section 5: Step-by-Step Workflow ("From URL to 1000 Leads in 3 Clicks").
+  - Section 6: Compare Table (Nowing vs. Apollo / Clay / Manual Scraping).
+  - Section 7: Live Pricing Matrix ($0 Chat & Sequencer).
+  - Section 8: Affiliate Partner Banner (15% Recurring Commission).
+  - Section 9: FAQ Accordion & Knowledge Guide Teaser.
+  - Section 10: Final CTA & Editorial Footer.
+- Given: site branding, When: loaded, Then: favicon, open-graph cards, and navbar brand render the new **Origami Mint Green Logo**.
+
+_FR-87 · UX-Design-Landing-Page_
+'''
+verify = "it replaces the old homepage with the 10-section structure from `landing-page.html`:"
+covers = ["R102"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-17-complete-origami-landing-page-public-site-transfor"
+
+[[entry]]
+id = 18
+type = "story"
+title = "Partners Affiliate Portal & $0 Pricing Page Deployment"
+description = '''
+Dedicated `/pricing` and `/partners` pages with commission tracking and Stripe/VietQR payout ledger,, để i can refer clients and earn 15% lifetime recurring commissions.
+
+Acceptance criteria (v6):
+- Given: `/pricing`, When: viewed, Then: it displays $0 Free Tier (Unlimited Chat, Sequencer, CSV export) and transparent Credit Pay-as-you-go table for Phone Unlock & Deep Research.
+- Given: `/partners`, When: an agency applies, Then: it generates unique referral links with cookie tracking (30 days) and registers a Partner Profile in the database.
+
+_FR-88 · AD-42_
+'''
+verify = "it displays $0 Free Tier (Unlimited Chat, Sequencer, CSV export) and transparent Credit Pay-as-you-go table for Phone Unlock & Deep Research"
+covers = ["R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-18-partners-affiliate-portal-0-pricing-page-deploymen"
+
+[[entry]]
+id = 19
+type = "story"
+title = "Lead Source Adapter Live Data Integration & Persistence"
+description = '''
+To describe my target prospects in natural language in chat and get a live multi-source lead table,, để i can immediately see, persist, and act on verified BĐS, recruitment, and company leads without manual scraping.
+
+Acceptance criteria (v6):
+- Given: a chat prompt like "Tìm 20 nhà đất Hà Nội giá dưới 5 tỷ" or "Tìm công ty logistics tuyển dụng tại TP.HCM", **when** the user sends it, **then** the main agent can trigger `multi_source_lead_gen` and receive a formatted markdown table.
+- Given: the `multi_source_lead_gen` capability, **when** executed, **then** it calls `LeadGenOrchestrator` which dispatches the right adapters (`batdongsan`, `chotot`, `topcv`, `itviec`, `enterprise`) concurrently with `asyncio.Semaphore(5)` and 12s timeout.
+- Given: each adapter, **when** it runs, **then** it calls the existing live scraper function and returns `RawLeadRecord`s with data shapes the `normalize_lead` method can consume.
+- Given: normalized leads, **when** persistence is triggered, **then** `LeadBatchService.ingest_batch` is used to create `Lead` and `VerifiedContact` rows with correct `value_hmac`, DNC filtering, and PII encryption.
+- Given: a lead with phone or email, **when** persisted, **then** `VerifiedContact` is created with `verification_status="verified"`, `consent=True`, `legal_basis="legitimate_interest"`.
+- Given: job-market leads without direct contact, **when** persisted, **then** `Lead` is still created using `company_name` for `value_hmac` and no `VerifiedContact` is created.
+- Given: the feature, **when** `ruff check` and `pytest` run, **then** lint/type errors are 0 and relevant tests pass.
+
+_FR-89 · AD-42 · AD-44_
+'''
+verify = "**Given** a chat prompt like \"Tìm 20 nhà đất Hà Nội giá dưới 5 tỷ\" or \"Tìm công ty logistics tuyển dụng tại TP.HCM\", **when** the user sends it, **then** the main agent can trigger `multi_source_lead_gen` and receive a formatted markdown table."
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-19-lead-source-adapter-live-data-integration-persiste"
+
+[[entry]]
+id = 20
+type = "story"
+title = "Extend Multi-Source Lead Gen Adapters"
+description = '''
+`multi_source_lead_gen` to also cover the sources it currently advertises but does not yet wire (`muaban_bds`, `vn_jobs`/`VietnamWorks`, `Mua Sắm Công` / `muasamcong`),, để the prompt, routing, capability description, and adapter registry stay consistent and those sources are searchable through the same natural-language tool.
+
+Acceptance criteria (v6):
+- Given: a BĐS-related chat prompt, **when** `multi_source_lead_gen` runs, **then** `MuabanBdsLeadAdapter` is dispatched alongside `batdongsan` and `chotot`, calls `scrape_muaban_bds`, and returns `RawLeadRecord`s with `degraded` handling consistent with 21.19.
+- Given: a recruitment-related chat prompt, **when** `multi_source_lead_gen` runs, **then** `VnJobsLeadAdapter` calls `aggregate_jobs(..., ctx=None)` to fetch across TopCV/ITviec/VietnamWorks without self-persisting, and `VietnamWorksLeadAdapter` is dispatched only when the query explicitly mentions "vietnamworks".
+- Given: a public-procurement-related chat prompt, **when** `multi_source_lead_gen` runs, **then** `MuaSamCongLeadAdapter` calls `MuasamcongScraper.search_tenders()` and returns company/tender leads.
+- Given: the new adapters are registered, **when** `LeadSourceAdapterRegistry.resolve_adapters_for_intent(query)` is called, **then** it returns the right adapters and avoids duplicate calls across `vn_jobs`/`vietnamworks`/`job_market`.
+- Given: the feature, **when** `ruff check` and `pytest` run, **then** lint/type errors are 0 and relevant tests pass.
+
+_FR-85 · FR-43 · FR-44 · FR-45 · FR-46 · AD-42_
+'''
+verify = "**Given** a BĐS-related chat prompt, **when** `multi_source_lead_gen` runs, **then** `MuabanBdsLeadAdapter` is dispatched alongside `batdongsan` and `chotot`, calls `scrape_muaban_bds`, and returns `RawLeadRecord`s with `degraded` handling consistent with 21.19."
+covers = ["R9", "R10", "R11", "R12"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-20-extend-multi-source-lead-gen-adapters"
+
+[[entry]]
+id = 21
+type = "story"
+title = "Deterministic Confidence Gate & Selective Micro-LLM Fallback Worker"
+description = '''
+Scraped lead records to be automatically classified by schema completeness and only the truly incomplete records to be selectively enriched by a lightweight micro-LLM,, để lead data completeness reaches ≥98% while keeping LLM token cost near $0 and maintaining sub-second deterministic parsing speed.
+
+Acceptance criteria (v6):
+- Given: raw records processed by Pass 1 deterministic parsers (`parsers.py` / `normalize_lead()`), When: schema completeness is evaluated after normalization, Then: each record receives a `schema_completeness_score` based on the ratio of required fields successfully matched (Phone, Price, Address District, Area, Title):
+  - `schema_completeness_score >= 0.85`: Record goes directly to Data Plane (Deduplication → Scoring → Persistence) with **0 LLM calls**.
+  - `0.70 <= schema_completeness_score < 0.85`: Record goes to Data Plane but is marked `needs_enrichment = True` for non-blocking async batch enrichment.
+  - `schema_completeness_score < 0.70` OR missing critical required fields (Phone, Price, or District-level Address): Record is enqueued to `MicroExtractionWorker`.
+- Given: an enqueued low-confidence record, When: `MicroExtractionWorker` processes it, Then: it isolates ONLY the ambiguous text snippet using Anchor Sliding-Window regex (`lh`, `sđt`, `alo`, `zalo`, `không`, `chín`...) capped at **≤ 250 characters (≤ 200 input tokens)**, supports dynamic micro-batching (5–10 snippets/call) with `asyncio.Semaphore(20)`, and routes to Tier 1 Model (Google Gemini Flash Free / Local Qwen via `HybridLLMRouter` per AD-103).
+- Given: the Micro-LLM returns an extraction result, When: the result is received, Then: the extracted values (phone digits, numeric price, district) are **re-validated** against Pass 1 Regex/Schema rules (E.164 phone format, 1900/1800 suppression, positive price). Validated fields are merged **ONLY into missing (`None`) fields** without overwriting valid Pass 1 fields; LLM output failing re-validation is discarded.
+- Given: extracted contact information, When: persisted, Then: raw phone numbers are immediately encrypted via AES-256 (`VerifiedContactEncryption`), blind `phone_hmac` is generated for deduplication, and database update executes via atomic `COALESCE` SQL to ensure zero-locking and immediate Zero-cache WAL synchronization (`zero.nowing.net`).
+- Given: a batch of 100 scraped records from any adapter (Batdongsan, Chotot, Muaban, TopCV, ITviec), When: end-to-end extraction completes, Then: ≥85% of records bypass LLM entirely (confidence ≥ 0.85 after Pass 1), and total LLM token spend across the batch is **< 4,000 tokens** (avg < 40 tokens per micro-extraction call).
+- Given: `MicroExtractionWorker` encounters a Tier 1 model timeout (>2.0s per call, >3.5s per batch) or HTTP 429 rate limit, When: the circuit breaker trips, Then: it gracefully degrades: the record is persisted with its original low confidence score and `needs_enrichment = True`, no error is raised, and the worker continues processing remaining records.
+- Given: the feature is deployed, When: regression tests in `tests/unit/lead_intelligence/` run against a 100-record Golden Dataset (covering Vietnamese word numbers, homoglyphs, and false-positive traps like "không thương lượng"), Then: Phone F1 score improves from baseline ~85% to ≥95% without regression on records that were already passing Pass 1.
+- And: the existing `LeadGenOrchestrator` and `EntityDeduplicationService` interfaces remain unchanged — `MicroExtractionWorker` operates as a post-normalization enrichment step that feeds back into the existing pipeline.
+
+_FR-85 · AD-103 · AD-119 (Rules 1-3, 6) · Decree 13/2023 Compliance_
+'''
+verify = "each record receives a `schema_completeness_score` based on the ratio of required fields successfully matched (Phone, Price, Address District, Area, Title):"
+covers = ["R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "21-21-deterministic-confidence-gate-selective-micro-llm"
+

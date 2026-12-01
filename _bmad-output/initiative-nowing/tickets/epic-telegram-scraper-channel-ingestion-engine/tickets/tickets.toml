@@ -1,0 +1,111 @@
+# Epic 22 — Telegram Scraper & Channel Ingestion Engine
+
+[[entry]]
+id = 1
+type = "story"
+title = "Telegram Storage Schema & Public Web Preview Ingestion Engine"
+description = '''
+To store Telegram metadata and scrape public channels via HTTP Web Preview (`t, để i can ingest public channel posts reliably without configuring Telegram phone accounts or risking rate limits.
+
+Acceptance criteria (v6):
+Given: a clean or existing database environment,
+When: Alembic migrations are executed,
+Then: tables `telegram_channels`, `telegram_messages`, and `telegram_media` are created with composite unique constraint `(channel_id, message_id)`, `embedding vector(1536)` indexed via HNSW (`vector_cosine_ops`), and appropriate GIN indexes for full-text search and `raw_entities` JSONB.
+
+Given: a valid public Telegram channel username or URL (e.g. `batdongsan_vietnam` or `https://t.me/s/batdongsan_vietnam`),
+When: `TelegramWebPreviewScraper.scrape_channel(channel_name, limit=50)` is executed,
+Then: the HTTP/2 client queries `https://t.me/s/{channel_name}` with custom User-Agent and parses message text, publication date, views count, forward headers, and media thumbnail URLs.
+
+Given: a public channel with non-text messages (e.g. photos/stickers without caption) or edited posts,
+When: `TelegramWebPreviewScraper.scrape_channel()` parses the page,
+Then: it gracefully sets `text=""`, `has_media=True`, extracts media thumbnail URLs, and does not raise unhandled parsing exceptions.
+
+Given: existing messages in `telegram_messages` for a channel,
+When: a subsequent scrape processes the same `(channel_id, message_id)`,
+Then: PostgreSQL executes `ON CONFLICT (channel_id, message_id) DO UPDATE` updating `text`, `views`, and `updated_at` without duplicating rows or raising unique constraint errors.
+
+Given: a periodic Celery scrape task for registered public channels,
+When: the scheduler triggers `scrape_telegram_public_channels_task`,
+Then: it updates `last_scraped_message_id` on `telegram_channels` and syncs new records to Zero Cache.
+'''
+verify = "tables `telegram_channels`, `telegram_messages`, and `telegram_media` are created with composite unique constraint `(channel_id, message_id)`, `embedding vector(1536)` indexed via HNSW (`vector_cosine_ops`), and appropriate GIN indexes for full-text search and `raw_entities` JSONB"
+covers = ["R104", "R113"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "22-1-telegram-storage-schema-public-web-preview-ingesti"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Telegram MTProto Userbot Client, Encrypted Session Pool & Anti-Ban Cooldown"
+description = '''
+To onboard Telegram phone accounts into encrypted `StringSession` records with distributed mutex locks and automatic `FloodWait` cooldowns,, để nowing workers can securely access private channels and deep discussion threads without risking account bans or session conflicts.
+
+Acceptance criteria (v6):
+Given: an admin supplying phone number, `api_id`, and `api_hash`,
+When: calling `/api/admin/scraper-accounts/telegram/request-otp` or running `scripts/telegram_auth_helper.py`,
+Then: Telegram sends an authentication code, and the backend stores `phone_code_hash` and temporary session string in Redis (`telegram:auth_flow:{phone}`, TTL=300s).
+
+Given: a pending Telegram authentication request with 2FA enabled,
+When: `/api/admin/scraper-accounts/telegram/verify-otp` is called with valid OTP,
+Then: if 2FA password is required, the API returns HTTP 200 with `status: "2fa_required"`; upon calling `/api/admin/scraper-accounts/telegram/verify-2fa` with Cloud Password, `TelethonScraperClient` exports a `StringSession`, encrypts it using `TokenEncryption(config.SECRET_KEY)`, and persists it in `scraper_platform_accounts.encrypted_credentials` with `platform="telegram"`.
+
+Given: an authorized `ScraperPlatformAccount`,
+When: a worker initializes `TelethonScraperClient.from_credentials(credentials)`,
+Then: the session string is decrypted in memory, connected over MTProto via SOCKS5 proxy (`socks5h://` with remote DNS resolution), and zero `.session` files are written to the container disk.
+
+Given: multiple enabled Telegram accounts in `scraper_platform_accounts`,
+When: `ScraperPlatformAccountRotator.get_credentials()` is requested across distributed Celery workers,
+Then: it acquires a Redis distributed mutex lock `telegram:session:lock:{account_id}` (TTL 120s) preventing concurrent multi-worker session clashes on the same account.
+
+Given: Telegram API raises `FloodWaitError(seconds=N)` during an MTProto operation,
+When: the worker catches the error,
+Then: it calls `rotator.record_use(account, success=False, error_type="rate_limited")`, sets `banned_until = now + N + uniform(2, 5)`, releases the Redis lock, and rotates to an alternate account without retrying immediately.
+'''
+verify = "Telegram sends an authentication code, and the backend stores `phone_code_hash` and temporary session string in Redis (`telegram:auth_flow:{phone}`, TTL=300s)"
+covers = ["R105", "R106", "R107"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "22-2-telegram-mtproto-userbot-client-encrypted-session"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Telegram Data Enrichment, Realtime Alert Trigger, AI Agent Tools & Scraper UI"
+description = '''
+Scraped Telegram messages to have entities extracted, media offloaded to S3, real-time alerts fired for matching posts, AI agent search tools enabled, and account status visible on the dashboard,, để i receive instant listing leads, query Telegram history via AI chat, and manage scraper channels easily.
+
+Acceptance criteria (v6):
+Given: raw Telegram message text containing Vietnamese phone numbers (`0912.345.678`, `+84987654321`), prices (`12.5 tỷ`, `35 triệu/tháng`), or emails,
+When: `TelegramEntityExtractor.extract_entities(text)` runs,
+Then: all detected entities are normalized and stored in `telegram_messages.raw_entities` JSONB, falling back safely to `[]` when message has no text.
+
+Given: a Telegram message containing media files,
+When: text ingestion finishes,
+Then: `download_telegram_media_task` streams media < 5MB directly via single `put_object` (or multipart upload with >= 5MB parts for large files) directly to S3/MinIO using `aiobotocore`, updating `telegram_media` with `storage_url` without buffering the full file on worker disk.
+
+Given: the `TelegramStreamDaemon` running with Redis leader election (`telegram:daemon:leader`),
+When: a new message arrives on a monitored channel via `@client.on(events.NewMessage)`,
+Then: the event is pushed to Redis Stream `stream:telegram:raw_events`, processed by Celery, and evaluated against active `AlertRule` saved searches in `app/alerts/engine/notify.py`.
+
+Given: a user chatting with Nowing AI Assistant,
+When: the agent calls `telegram_search_channel(channel, query, limit)` or `telegram_fetch_recent_posts(channel, limit)`,
+Then: it queries `telegram_messages` and returns formatted post summaries with author, date, views, and extracted phone numbers.
+
+Given: an administrator accessing `/admin/scraper-accounts` on `nowing_web`,
+When: viewing the Telegram tab,
+Then: the UI displays account statuses (`Active`, `Rate-Limited`, `Cooldown` with live countdown timer), token balances, an OTP/2FA onboarding modal, and a channel management table with realtime stream toggles.
+
+Given: Telegram messages containing lead contacts,
+When: queried by `LeadGenOrchestrator` (Story 21.15),
+Then: `TelegramLeadAdapter` implements `LeadSourceAdapter` (AD-44), converting message entities and contacts into standard `Lead` records streamed directly into the Split-View Table Matrix.
+'''
+verify = "all detected entities are normalized and stored in `telegram_messages.raw_entities` JSONB, falling back safely to `[]` when message has no text"
+covers = ["R108", "R109", "R110", "R111", "R112"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "22-3-telegram-data-enrichment-realtime-alert-trigger-ai"
+

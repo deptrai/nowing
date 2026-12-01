@@ -297,11 +297,11 @@ export function ReportPanelContent({
 			// Update local state to reflect saved content
 			setReportContent((prev) => (prev ? { ...prev, content: currentMarkdown } : prev));
 			setEditedMarkdown(null);
-			toast.success("Report saved successfully");
+			toast.success(t("report_saved"));
 			return true;
 		} catch (err) {
 			console.error("Error saving report:", err);
-			toast.error(err instanceof Error ? err.message : "Failed to save report");
+			toast.error(err instanceof Error ? err.message : t("failed_to_save_report"));
 			return false;
 		} finally {
 			setSaving(false);

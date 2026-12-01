@@ -37,7 +37,11 @@ class PulseFeedExecutor:
         auth = get_chainlens_auth()
         headers = auth.get_outbound_headers(workspace_id=workspace_id)
 
-        params: dict[str, Any] = {"limit": input_data.limit}
+        # ChainLens /v1/pulse/feed accepts only `topic` + `cursor` — it uses a
+        # server-side page size. Sending `limit` trips NestJS
+        # forbidNonWhitelisted validation (400 "property limit should not
+        # exist"), which previously emptied the entire feed.
+        params: dict[str, Any] = {}
         if input_data.topic and input_data.topic != "all":
             params["topic"] = input_data.topic
         if input_data.cursor:

@@ -37,10 +37,12 @@ export default function CampaignAnalyticsPage() {
 	const [enrollments, setEnrollments] = useState<SequenceEnrollment[]>([]);
 	const [events, setEvents] = useState<SequenceEvent[]>([]);
 	const [loading, setLoading] = useState(true);
+	const [loadError, setLoadError] = useState(false);
 
 	const loadData = useCallback(async () => {
 		if (!sequenceId || Number.isNaN(workspaceId)) return;
 		setLoading(true);
+		setLoadError(false);
 		try {
 			const [seqData, analyticsData, enrollmentsData, eventsData] = await Promise.all([
 				sequenceApiService.getSequence(workspaceId, sequenceId).catch(() => null),
@@ -48,12 +50,14 @@ export default function CampaignAnalyticsPage() {
 				sequenceApiService.listEnrollments(workspaceId, sequenceId).catch(() => []),
 				sequenceApiService.listEvents(workspaceId, sequenceId).catch(() => []),
 			]);
+			if (!seqData) setLoadError(true);
 			setSequence(seqData);
 			setAnalytics(analyticsData);
 			setEnrollments(enrollmentsData);
 			setEvents(eventsData);
 		} catch (err) {
 			console.error("Failed to load campaign data:", err);
+			setLoadError(true);
 		} finally {
 			setLoading(false);
 		}
@@ -104,7 +108,14 @@ export default function CampaignAnalyticsPage() {
 				</div>
 			</div>
 
+			{loadError && !loading && (
+				<div className="border border-destructive/30 bg-destructive/5 text-destructive rounded-xl p-4 text-sm">
+					Không thể tải dữ liệu chiến dịch. Kiểm tra kết nối rồi thử lại.
+				</div>
+			)}
+
 			{/* Metric Cards Grid */}
+			{!loadError && (
 			<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-4">
 				<div
 					data-testid="metric-total-enrolled"
@@ -195,6 +206,7 @@ export default function CampaignAnalyticsPage() {
 					</div>
 				</div>
 			</div>
+			)}
 
 			{/* Channel Breakdown */}
 			<div className="bg-card border rounded-xl p-5 shadow-sm space-y-4">

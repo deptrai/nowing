@@ -1,0 +1,100 @@
+# Epic 44 — Lead Campaign Persistence — `lead_campaigns`/`campaign_runs`/`campaign_leads` (stage Productized → cầu nối Platform) `[skeleton — tech review + analyst pass 2026-11-18]`
+
+[[entry]]
+id = 1
+type = "story"
+title = "Schema + opt-in campaign identity binding — tables, run seam, junction end-to-end"
+description = '''
+- **Given** chưa có table nào, **When** tạo, **Then**:
+
+Acceptance criteria (v6):
+- Given: chưa có table nào, When: tạo, Then:
+  - `lead_campaigns` {id UUID PK, workspace_id FK→workspaces.id CASCADE, name, direction, status str default `'draft'` — **enum khớp FE `campaignStatusSchema` 1:1** {draft, scheduled, running, paused, completed, failed, archived} (review F6 — không mapping), `input_payload` JSONB nullable (raw FE payload khi create qua FE — response mapper dùng, review F7), `schedule_frequency`/`schedule_cron`/`max_runs` scalar nullable (dev D8 — denormalized, `next_run_at` compute từ đây), `next_run_at timestamptz nullable` (architect A2 — materialized schedule, scheduler đọc thẳng), `source` enum `('created'|'execute'|'api')` default `'created'` (party — implicit marker, list ẩn mặc định), `skipped_by_quota` int default 0 (party — quota-skip observable), created_by, TimestampMixin} + **`UniqueConstraint(workspace_id, name, direction)`**.
+  - `campaign_runs` {id UUID PK, campaign_id FK CASCADE, workspace_id FK, status('queued'|'running'|'succeeded'|'failed'), trigger('manual'|'scheduled'|'api'), `spec_snapshot` JSONB = `model_dump(mode="json")` (dev D4 — per-run immutable record, campaign không giữ snapshot), started_at/finished_at, stats JSONB, cost_micros bigint nullable, error nullable}.
+  - `campaign_leads` {campaign_id FK, run_id FK, lead_id, workspace_id, role, created_at} — composite FK `(lead_id, workspace_id)`→`leads(id, workspace_id)` + `UniqueConstraint(campaign_id, lead_id)` (run_id ghi run đầu tiên attach — pin trong migration comment).
+  - Tenant RLS BẬT trên cả 3 (workspace policy, predicate copy từ migration 221 `_create_lead_rls` :349-372 — helper sống TRONG migration file đó, viết inline `CREATE POLICY ... USING (workspace_id = current_setting('app.workspace_id')::int)`; dev check setting name thật trong 221 — dev D5); `campaign_leads` không lead-visibility policy (deviation documented).
+  - Index: `campaign_runs(workspace_id,campaign_id,created_at)`, `campaign_leads(campaign_id)`, `campaign_leads(lead_id,workspace_id)`, `lead_campaigns(workspace_id,status)`, `lead_campaigns(workspace_id,source)`. `alembic heads` trước, chain off mainline head; upgrade+downgrade sạch.
+- And: `open_campaign_run(campaign_id, trigger, session)` là SEAM DUY NHẤT insert `campaign_runs` — sống trong `app/lead_intelligence/services/campaign_service.py` (architect placement); mọi path khác gọi nó.
+- And: `execute_and_persist` += optional params `campaign: LeadCampaign|None` + `campaign_run_id` (opt-in — review F4/F10): chỉ khi `campaign` truyền vào mới get-or-create (ON CONFLICT DO NOTHING + re-SELECT), mở run qua `open_campaign_run` nếu `campaign_run_id` chưa có, và post-ingest insert `campaign_leads` từ **`accepted_lead_ids`** (nguồn id duy nhất — review F5) với role theo direction. **Contained** (architect A1): orchestrator chỉ gọi 1 hook `campaign_service.persist_campaign_bookkeeping(...)` — không inline logic, god-class không phình thêm. Agent callers (orchestrator_tool/executor) không truyền → behavior y hệt hôm nay, spec=None không crash.
+- And: transaction boundary pin (review F3 + architect A5): junction insert bọc `session.begin_nested()` (SAVEPOINT) — fail-open thật: junction raise → nhả SAVEPOINT, log, ingest vẫn commit được; bookkeeping KHÔNG chia abort-state với ingest. **T0 blocker cho spec-44-1** (party Murat — nếu không ai commit thật thì đây là latent prod bug, không chỉ spec question): convention repo = explicit commit ở caller (batch-ingest route có `_commit_or_recover_duplicate`-style commit, `lead_clipper_routes.py:368`; `radar.py:567`) nhưng `/campaigns/execute` grep `commit` = 0 → **task T0 của spec-44-1 = trace commit point thật qua toàn bộ call chain (kể cả inner helpers của `ingest_batch` — grep 3-file trước đây có thể miss delegate) và pin trong story spec trước khi code; nếu phát hiện leads không commit → fix kèm trong 44.1.**
+- And: dual-write extra_metadata tags (43.4) + `campaign_id` giữ nguyên; `LeadGenOrchestratorResult` += `campaign_id`/`campaign_run_id`; `persist=false` preview không tạo row nào.
+- **Implementation notes:** Ước: lớn — schema + seam + opt-in binding một story vì tách ra schema không có writer.
+'''
+verify = "- `lead_campaigns` {id UUID PK, workspace_id FK→workspaces.id CASCADE, name, direction, status str default `'draft'` — **enum khớp FE `campaignStatusSchema` 1:1** {draft, scheduled, running, paused, completed, failed, archived} (review F6 — không mapping), `input_payload` JSONB nullable (raw FE payl"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "44-1-schema-opt-in-campaign-identity-binding-tables-run"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Campaign CRUD + launch flow + async run task"
+description = '''
+- **Given** FE dead calls `leads-api.service.ts:151-235` + `use-campaign-builder.ts:484-490`, **When** implement, **Then**:
+
+Acceptance criteria (v6):
+- Given: FE dead calls `leads-api.service.ts:151-235` + `use-campaign-builder.ts:484-490`, When: implement, Then:
+  - `GET /{workspace_id}/campaigns` list (paged, filter status theo **FE enum**; **default chỉ `source='created'`** — `?include_implicit=true` expose `'execute'`/`'api'` cho FE toggle "xem auto-runs", party pin) + `GET .../{campaign_id}` detail + `GET .../{campaign_id}/runs` — `LEADS_READ`. Route ordering pin: `/presets` register TRƯỚC `/{campaign_id}` (FastAPI path precedence — review F6 liên quan).
+  - `POST /{workspace_id}/campaigns` create (reuse `CampaignSpec.from_payload`; lưu `input_payload` raw + `spec_snapshot`) trả **full Campaign theo `campaignSchema`** (review F7 — mapper: ưu tiên `input_payload`, fallback reconstruct từ spec_snapshot; FE dùng `created.id`/`created.name` ngay — pin wire test conformance với `campaign.types.ts:45-56`, `sources` min 1). Trùng `(workspace_id, name, direction)` → **409 + message thân thiện** (analyst G2 — không để 500).
+  - `PATCH .../{campaign_id}` name/status — `LEADS_WRITE`.
+  - `POST .../{campaign_id}/launch` → `open_campaign_run(campaign_id,'api')` → `launch_campaign_run.apply_async(run_id)` → response khớp FE `launchCampaign` expectation (verify contract trong story spec — finding về 202 bị REJECTED nên FE chấp nhận run-shape, pin chính xác shape); paused → 409.
+  - `launch_campaign_run` celery task — **pinned pattern** `auto_refund_lead_task` (`phone_waterfall_worker.py:84-115`, architect A4): `run_async_celery_task` wrap async body + `async_session_maker` riêng + `set_request_tenant_context(workspace_id)` (BẮT BUỘC — tenant RLS mới) → gọi `execute_and_persist(..., campaign=campaign, campaign_run_id=run_id)` — KHÔNG tự insert run thứ hai (review F8); update status/stats/finished_at + `next_run_at` recompute (nếu scheduled).
+  - `/campaigns/execute` sync giữ nguyên + `?async=true` → cùng task path (open_campaign_run → apply_async → run_id); **`async=true&persist=false` → 422** (dev D7 — async implies persist); `handleSaveCampaign→createCampaign+launchCampaign` = launch flow chính thức.
+- And: PAT `leads:read`/`leads:write`; `check_workspace_access` unified seam; response = backend source-of-truth, FE sửa theo nếu lệch.
+- **Implementation notes:** Ước: lớn. Không build trang list UI mới.
+'''
+verify = "- `GET /{workspace_id}/campaigns` list (paged, filter status theo **FE enum**; **default chỉ `source='created'`** — `?include_implicit=true` expose `'execute'`/`'api'` cho FE toggle \"xem auto-runs\", party pin) + `GET .../{campaign_id}` detail + `GET .../{campaign_id}/runs` — `LEADS_READ`. Route orde"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "44-2-campaign-crud-launch-flow-async-run-task"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Recurring scheduler + rate-limit/abuse guard trên `open_campaign_run`"
+description = '''
+- **Given** `ScheduleConfig` (schemas.py:24-36) + celery beat sẵn, **When** implement, **Then**:
+
+Acceptance criteria (v6):
+- Given: `ScheduleConfig` (schemas.py:24-36) + celery beat sẵn, When: implement, Then:
+  - MỘT meta-scheduler beat entry (pattern `check_periodic_schedules`, celery_app.py:348-356) quét `lead_campaigns WHERE next_run_at <= now()` (architect A2 — không parse schedule mỗi tick) → `open_campaign_run(trigger='scheduled')` → `launch_campaign_run.apply_async` — KHÔNG beat per-campaign; campaign.status 'scheduled'↔'running'/'completed' cập nhật theo lifecycle (khớp FE enum).
+  - `max_runs` enforce bằng count `campaign_runs`; stale-run reaper cùng tick: `running` quá threshold → `failed`.
+  - `spec.metadata['launch_config']` decision pin trong spec story: wire `auto_start` hoặc drop khỏi contract.
+- And: quota check nằm TRONG `open_campaign_run` (single door — review F8/F10: cover manual + scheduled + async + agent-managed nếu sau này opt-in): rule pin trong spec (đề xuất analyst: **N=10 runs/campaign/day + M=500 leads/workspace/day** — conservative, tune sau; đếm qua `campaign_leads` join theo window — pin nguồn đếm); check + insert trong MỘT transaction + advisory lock `hashtext('campaign_run', campaign_id)` (campaign đã tồn tại → key ổn định); vượt → 429 + detail (route) / skip + **`skipped_by_quota` counter++ trên campaign** (party — observable, không run row hư); không charge, không run row.
+- And: opt-in bookkeeping nghĩa agent paths KHÔNG ăn quota (không qua `open_campaign_run`) — pin regression test "agent call không tạo run, không bị throttle".
+- **Implementation notes:** Ước: lớn.
+'''
+verify = "- MỘT meta-scheduler beat entry (pattern `check_periodic_schedules`, celery_app.py:348-356) quét `lead_campaigns WHERE next_run_at <= now()` (architect A2 — không parse schedule mỗi tick) → `open_campaign_run(trigger='scheduled')` → `launch_campaign_run.apply_async` — KHÔNG beat per-campaign; campai"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "44-3-recurring-scheduler-rate-limit-abuse-guard-tren-op"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Per-run usage accounting (`cost_micros` từ TokenUsage) + vertical #2 proof e2e"
+description = '''
+- **Given** campaign path unbilled (review F9 — `billing_unit=None`, không charge door), **When** run chạy, **Then** `campaign_runs.cost_micros` = tổng TokenUsage rows ghi trong run (attach `campaign_run_id` qua `call_details` JSON tại `record_token_usage`, token_tracking_service.py:581 — pin chính 
+
+Acceptance criteria (v6):
+- Given: campaign path unbilled (review F9 — `billing_unit=None`, không charge door), When: run chạy, Then: `campaign_runs.cost_micros` = tổng TokenUsage rows ghi trong run (attach `campaign_run_id` qua `call_details` JSON tại `record_token_usage`, token_tracking_service.py:581 — pin chính xác propagation: run-scoped context hoặc caller truyền); scrape-only run → `cost_micros=0` là giá trị ĐÚNG (documented — usage, không phải charge).
+- And: payer semantics `_resolve_workspace_owner`; failed run ghi usage đã phát sinh trước khi fail.
+- And: e2e vertical #2 (đề xuất TMĐT supply — legal-entity MST path qua supply_eligible enterprise+muasamcong): `POST /campaigns` → launch → run record → `campaign_leads` role đúng → list/detail history; rename → campaign_id không đổi; re-launch → run mới, không duplicate membership; demand regression cũng có run + junction.
+- And: evidence → test-summary + retro input.
+- **Implementation notes:** Ước: vừa. `auto_refund_lead_task` vẫn dead-producer (deferred); charge_capability door cho campaign path = Platform design, không phải epic này.
+
+**Test targets (dev pin):** `tests/unit/services/test_campaign_service.py` (44.1 — `open_campaign_run`, quota hook, get-or-create race) + `tests/unit/lead_intelligence/test_campaign_binding.py` (44.1 — opt-in, agent-path pollution regression, junction `accepted_lead_ids`) + `tests/unit/routes/test_campaign_crud_routes.py` + wire-contract test vs `campaign.types.ts` (44.2 — response shape `campaignSchema`, status enum, 409/422) + `tests/unit/tasks/test_campaign_scheduler.py` (44.3 — `next_run_at` tick, concurrent-run guard, quota 429/skip) + `tests/integration/campaigns/test_campaign_e2e.py` (44.4 — vertical #2, PAT thật, run + junction + rename/relaunch).
+'''
+verify = "`campaign_runs.cost_micros` = tổng TokenUsage rows ghi trong run (attach `campaign_run_id` qua `call_details` JSON tại `record_token_usage`, token_tracking_service.py:581 — pin chính xác propagation: run-scoped context hoặc caller truyền); scrape-only run → `cost_micros=0` là giá trị ĐÚNG (documente"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "44-4-per-run-usage-accounting-cost-micros-tu-tokenusage"
+

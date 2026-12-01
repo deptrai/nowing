@@ -105,9 +105,9 @@ function researchSubtitle(
 		case "partial":
 			return tc("partial_result_unverified");
 		case "insufficient_evidence":
-			return t("no_sources");
+			return tc("no_sources");
 		case "timeout":
-			return t("research_timeout");
+			return tc("research_timeout");
 		default:
 			return null;
 	}

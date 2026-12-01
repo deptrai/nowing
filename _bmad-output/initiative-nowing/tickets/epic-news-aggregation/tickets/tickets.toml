@@ -1,0 +1,85 @@
+# Epic 14 — News Aggregation
+
+[[entry]]
+id = 1
+type = "story"
+title = "RSS Feed Integration"
+description = '''
+News from major Vietnamese portals available in my workspace,, để i can search and reference news articles via the Nowing chat agent.
+
+Acceptance criteria (v6):
+- Given: RSS feeds are configured, When: the system polls (every 15 min), Then: new articles from VnExpress, Tuổi Trẻ, Dân Trí, Vietnamnet are fetched and parsed.
+- Given: an article is parsed, When: it is normalized to a `Chunk`, Then: `metadata` contains: `source: 'nowing_scraper'`, `sourceId` (stable URL hash), `domain` (e.g. `vnexpress.net`), `fetchedAt`, `contentType: 'news'`, `title`, `link`, `category`, `pubDate`, and `source` (portal name).
+- Given: a batch of news `Chunk[]`, When: `NowingIngestService.ingest()` is called, Then: it calls `POST /v1/ingest/scraper` on `chainlens-research` with service auth, `workspace_id`, and the batch; it returns `ingestJobId` and stores the job mapping in Nowing Postgres.
+- Given: a batch larger than 1,000 chunks, When: ingesting, Then: the service paginates the batch and tracks a parent `ingestJobId` plus child job IDs.
+- Given: `chainlens-research` returns `409` for a duplicate `sourceId`, When: handling the response, Then: the duplicate is mapped to `noop` status and the rest of the batch continues.
+- Given: `chainlens-research` returns `5xx` or times out, When: `NowingIngestService.ingest()` is called, Then: it retries with exponential backoff (max 3 attempts), stores the failed batch in a dead-letter queue, and after max retries marks the job `failed` and emits a `chainlens_ingest_failed` counter.
+- Given: the user searches for news, When: the chat agent queries `chainlens-research` `POST /api/v1/search`, Then: it returns indexed news articles with citations; Nowing does not search a local news corpus.
+
+**Validation:**
+- Integration test: `test_news_rss_integration.py` — all 4 portals polled
+- Unit test: `test_news_to_chunks.py` — chunk metadata is complete and stable
+- Integration test: `test_news_ingest_service.py` — `POST /v1/ingest/scraper` called with correct auth and batch; 409 and 5xx handled
+- Integration test: `test_news_search_via_chainlens.py` — user query returns results from `chainlens-research`
+
+_AD-34 · AD-35 · AD-25 · Method: RSS (official feeds, no anti-bot)_
+'''
+verify = "new articles from VnExpress, Tuổi Trẻ, Dân Trí, Vietnamnet are fetched and parsed"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "14-1-rss-feed-integration"
+
+[[entry]]
+id = "2a"
+type = "story"
+title = "News Entity Extraction"
+description = '''
+Named entities (people, organizations, locations) extracted from news articles and attached to `Chunk` metadata before the article is sent to `chainlens-research`,, để `chainlens-research` can index those entities later without needing a re-ingest.
+
+Acceptance criteria (v6):
+- Given: a news article is parsed, When: entity extraction runs, Then: named entities (people, organizations, locations) are extracted with confidence scores.
+- Given: extracted entities, When: the article is normalized to a `Chunk`, Then: `metadata.entities` contains the entity mentions, types, and redacted surface forms; the article is still sent to `chainlens-research` via `NowingIngestService`.
+- Given: the entity extraction model returns an empty entity list or malformed JSON, When: entity enrichment runs, Then: it falls back to `metadata.entities = []` and the article is still indexed.
+- Given: the workspace cannot pay for entity extraction (insufficient wallet / `QuotaInsufficientError`, news-entity-extraction budget exceeded, or rate-limited), When: extraction is requested, Then: no LLM call is made, extraction degrades to `metadata.entities = []`, logs `news_entity_extraction_{reason}`, and the article is still indexed.
+- Given: `NowingIngestService` fails to ingest a news `Chunk[]` to `chainlens-research` (5xx, auth unavailable, timeout, max retries), When: the failure occurs, Then: it logs `chainlens_news_ingest_failed`, emits a metric, persists a `ChainLensIngestJob` with status `failed`, continues processing the rest of the batch, and does not fall back to a local `Document`/`Chunk` index (AD-35).
+
+**Validation:**
+- Unit test: `test_news_entity_extraction.py` — entity accuracy ≥ 0.85, fallback, confidence threshold, deduplication
+- Unit test: `test_news_entity_redaction.py` — person surface forms masked to `<NAME>` in `Chunk.content` and `metadata.entities`
+- Unit test: `test_news_entity_extract_budget.py` — gate blocks when disabled, budget exceeded, rate-limited, wallet insufficient
+- Integration test: `test_news_entity_chunk_metadata.py` — `NowingIngestService.ingest()` called with `metadata.entities` and correct AD-34 fields
+
+_AD-34 · AD-35 · AD-25 (PII redaction for person names)_
+'''
+verify = "named entities (people, organizations, locations) are extracted with confidence scores"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "14-2a-news-entity-extraction"
+
+[[entry]]
+id = "2b"
+type = "story"
+title = "News Entity Search"
+description = '''
+To ask the chat agent about people, organizations, or locations mentioned in news,, để the agent can query the canonical index and return relevant articles with citations.
+
+Acceptance criteria (v6):
+- Given: `chainlens-research` exposes entity search and accepts `metadata.entities` at ingest, When: a `Chunk` with `metadata.entities` is ingested, Then: the canonical index stores and indexes the entity metadata; `chainlens-research` handles entity linking and disambiguation.
+- Given: entity tracking is active in the canonical index, When: a user queries an entity in chat, Then: the agent calls `chainlens-research` and returns mentioning articles with citations; no local entity table is built in Nowing.
+
+**Validation:**
+- Integration test: `test_news_entity_search_chainlens.py` — entity query returns indexed articles (stub/mocked until chainlens contract lands)
+
+_AD-34 · AD-35 · AD-27_
+'''
+verify = "the canonical index stores and indexes the entity metadata; `chainlens-research` handles entity linking and disambiguation"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "14-2b-news-entity-search"
+

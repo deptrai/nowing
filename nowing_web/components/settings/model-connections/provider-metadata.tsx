@@ -55,7 +55,7 @@ export const PROVIDER_DISPLAY: Record<
 		name: "ChainLens",
 		subtitle: "Web-Grounded",
 		iconKey: "chainlens",
-		defaultBaseUrl: "https://research-api.chainlens.net/v1",
+		defaultBaseUrl: "https://api.chainlens.net/v1",
 	},
 	requesty: {
 		name: "Requesty",

@@ -50,8 +50,8 @@ class AdminUsersApiService {
 		);
 	};
 
-	exitImpersonation = async (): Promise<null> => {
-		return baseApiService.post(`/api/v1/admin/impersonate/exit`, z.null());
+	exitImpersonation = async (): Promise<{ status: string }> => {
+		return baseApiService.post(`/api/v1/admin/impersonate/exit`, z.object({ status: z.string() }));
 	};
 }
 

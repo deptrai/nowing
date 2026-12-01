@@ -15,6 +15,7 @@ from app.auth.context import AuthContext
 from app.db import (
     CampaignLead,
     CampaignRun,
+    CampaignRunStatus,
     CampaignSource,
     CampaignStatus,
     CampaignTrigger,
@@ -777,7 +778,7 @@ async def launch_campaign_route(
     await set_request_tenant_context(session, workspace_id=workspace_id)
     campaign = await _get_campaign_or_404(session, workspace_id, campaign_id)
 
-    if campaign.status in (CampaignStatus.PAUSED.value, CampaignStatus.ARCHIVED.value):
+    if campaign.status == CampaignStatus.ARCHIVED.value:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -856,6 +857,27 @@ async def pause_campaign_route(
                 f"Chỉ có thể tạm dừng chiến dịch đang chạy/lên lịch "
                 f"(hiện tại: '{campaign.status}')."
             ),
+        )
+    # Pause phải ĐÓNG run 'running' còn treo — nếu không, run mồ côi sẽ chặn
+    # launch/resume (409 "already has a running run") cho tới khi reaper chạy.
+    running_runs = (
+        (
+            await session.execute(
+                select(CampaignRun.id).where(
+                    CampaignRun.campaign_id == campaign.id,
+                    CampaignRun.status == CampaignRunStatus.RUNNING.value,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for run_id in running_runs:
+        await campaign_service.finalize_campaign_run(
+            session,
+            run_id=run_id,
+            status=CampaignRunStatus.FAILED.value,
+            error="cancelled_by_user_pause",
         )
     campaign.status = CampaignStatus.PAUSED.value
     await session.commit()

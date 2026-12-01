@@ -1,0 +1,186 @@
+# Epic 29 — SaaS Operations, Advanced Admin Governance & Analyst Workspace
+
+[[entry]]
+id = 1
+type = "story"
+title = "Custom Workspace Roles & Permissions Builder"
+description = '''
+To define custom roles (e, để i can delegate access without granting full Owner or accidentally leaking sensitive operations.
+
+Acceptance criteria (v6):
+Given: the Owner opens `/dashboard/[workspace_id]/settings/roles`, When: they click "New Role", Then: they can name the role, choose a base template (`Viewer`, `Editor`, `Analyst`, `Billing`, `Custom`), and toggle individual permissions from the allowed set on `WorkspaceRole.permissions` (ARRAY of enum strings). Permissions include `memory_read`, `memory_write`, `memory_delete`, `source_configure`, `tool_enable`, `billing_read`, `billing_manage`, `member_invite`, `member_remove`, `analytics_read`, `settings_read`, `settings_write`.
+
+Given: a permission toggle that conflicts with the base template (e.g. `member_remove` on an Analyst template), When: the Owner enables it, Then: the UI shows a warning ("This exceeds the recommended template") but allows save if the Owner confirms.
+
+Given: a custom role is saved, When: the backend receives `POST /workspaces/{workspace_id}/roles`, Then: it validates that `WorkspaceRole.is_system_role=False`, that the chosen name is unique per workspace, that no permission exceeds the Owner ceiling (INV-29.1, AD-9, AD-51), persists the role, and invalidates the workspace permission cache.
+
+Given: a user is assigned a custom role via `WorkspaceMembership.role_id`, When: they call any API or load any UI, Then: the permission resolver reads the single `WorkspaceRole` record assigned to that membership, resolves `permissions` as a set, and returns `403` for disallowed actions without leaking unauthorized resources.
+
+Given: migration 72 removed the `Admin` system role, When: the role builder renders system roles, Then: only `Owner`, `Editor`, `Viewer` are shown as system roles; `Admin` is a reserved name blocked at the DB unique constraint plus an API name-reservation check; any legacy `Admin` assignment in the UI is mapped to `Editor` + `billing_read` custom template.
+
+And: the role builder supports clone, archive, and `audit_events` per change (AR-18 applies to 29.1 role changes).
+
+_FR-100 · AR-17 · AR-18 · UX-DR-PRFAQ-5 · NFR-2 · NFR-5 · INV-29.1 · AD-9 · AD-51._
+'''
+verify = "they can name the role, choose a base template (`Viewer`, `Editor`, `Analyst`, `Billing`, `Custom`), and toggle individual permissions from the allowed set on `WorkspaceRole.permissions` (ARRAY of enum strings). Permissions include `memory_read`, `memory_write`, `memory_delete`, `source_configure`, "
+covers = ["R80", "R83", "R157", "R158"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "29-1-custom-workspace-roles-permissions-builder"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Workspace Health & Adoption Analytics Dashboard"
+description = '''
+A SaaS-style health dashboard showing adoption, memory growth, query volume, credit burn, and source coverage,, để i can understand usage patterns, justify cost, and decide when to upgrade.
+
+Acceptance criteria (v6):
+Given: the user opens `/dashboard/[workspace_id]/health`, When: the page loads, Then: it displays aggregate metrics: active members (daily/weekly), total memories, memory growth rate, `nowing_recall` / `nowing_remember` / `nowing_research` query volume, credits consumed, cost per turn, top sources, and source coverage gaps.
+
+Given: the dashboard has a time-range selector (7d/30d/90d/custom), When: the user changes range, Then: all charts and tables refresh in < 500ms from pre-aggregated table `workspace_health_daily` (materialized view or per-day roll-up table) keyed by `workspace_id` and `date`.
+
+Given: the user clicks a metric (e.g. "Top source: Reddit"), When: the drill-down opens, Then: it shows the underlying memory count, query count, and cost attribution for that source within the selected period, filtered by `workspace_id` in SQL WHERE and `memory_read` permission.
+
+Given: the workspace approaches its plan quota (memory count, credits, storage bytes) defined by `WorkspaceLimit` rows for the workspace's `plan_tier`, When: the threshold exceeds 80%, Then: the dashboard surfaces an upgrade CTA with the estimated tier needed, without blocking current usage.
+
+Given: the user has the `analytics_read` permission on their `WorkspaceRole`, When: they access the dashboard, Then: they see the full dashboard; members with `memory_read` but not `analytics_read` see a reduced public snapshot. (If Story 29.1 has not shipped, `Owner`/`Editor` can access the full dashboard and `analytics_read` falls back to `Owner` until 29.1 lands.)
+
+Given: the "source coverage gap" metric is computed, When: the formula is applied, Then: it counts `source_type` values that are (a) enabled in the workspace and (b) have zero `Memory` rows with `created_at` in the last 30 days, scoped to `workspace_id`.
+
+And: the dashboard is instrumented with analytics events and can be exported to CSV/JSON.
+
+_FR-101 · AR-17 · UX-DR-PRFAQ-5 · NFR-1 · NFR-5 · INV-29.3._
+'''
+verify = "it displays aggregate metrics: active members (daily/weekly), total memories, memory growth rate, `nowing_recall` / `nowing_remember` / `nowing_research` query volume, credits consumed, cost per turn, top sources, and source coverage gaps"
+covers = ["R79", "R83", "R157"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "29-2-workspace-health-adoption-analytics-dashboard"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Tenant Subscription Tier & Quota Management"
+description = '''
+To manage tenant workspaces by plan tier (Free / Team / Growth / Enterprise), trial status, quotas, and reversible upgrades/downgrades,, để nowing can operate as a multi-tenant SaaS with predictable unit economics.
+
+Acceptance criteria (v6):
+Given: the Superadmin opens `/admin/saas/plans`, When: the page loads, Then: it lists all `WorkspaceLimit` plan definitions with limits: `max_members`, `max_memory_count`, `max_memory_bytes`, `max_monthly_credits`, `max_sources`, `support_level`, `price_micros`, `currency` (default `USD` for consistency with AD-8), and enabled/disabled flags. Plan definitions use `WorkspaceLimit` rows where `plan_tier` is set and `workspace_id IS NULL` (existing XOR constraint). Columns `max_monthly_credits`, `max_sources`, `support_level`, `price_micros`, `currency` are added by Story 29.3 if they do not already exist; per-workspace overrides continue to set `workspace_id` with `plan_tier IS NULL`.
+
+Given: a workspace is on the `Free` plan, When: the Superadmin (or Owner via self-serve) upgrades to `Team`, Then: the backend creates a `subscription_change` record (`id`, `workspace_id`, `from_plan`, `to_plan`, `effective_at`, `status`, `initiated_by`, `payment_method_id`, `immediate`, `reversible_until`), sets `effective_at` to now + 7 days by default (INV-29.4), and queues an email confirmation with quota delta and first charge.
+
+Given: the Owner requests an immediate downgrade from `Growth` to `Team`, When: the current usage (memory count, members, credits) exceeds the new tier limits, Then: the backend rejects with `409 Conflict` and a checklist of what must be reduced; the change can be scheduled 7 days out with a remediation email.
+
+Given: a subscription change is within the 7-day reversible window, When: the Owner or Superadmin clicks "Undo tier change", Then: the tier reverts, `Workspace.plan_tier` is restored, no data is lost, and the reversal is logged to `audit_events` with `diff_payload`.
+
+Given: the trial period ends, When: the cron job runs, Then: it converts the workspace to `Free` if no payment method exists, suspends new writes if over `Free` quota, and notifies the Owner with a grace period of 72 hours.
+
+Given: the Superadmin edits a plan definition, When: the change affects active workspaces, Then: it only applies to new workspaces or workspaces that explicitly re-select the plan; existing workspaces keep grandfathered limits with a visible "legacy plan" badge.
+
+And: quota enforcement hooks into memory creation, member invite, and source enable; proration credits are calculated daily against `User.credit_micros_balance` / `Workspace.credit_micros_balance` (AD-8).
+
+_FR-102 · AR-17 · AR-18 · UX-DR-PRFAQ-5 · NFR-1 · NFR-5 · INV-29.2 · INV-29.4 · AD-8 · AD-53._
+'''
+verify = "it lists all `WorkspaceLimit` plan definitions with limits: `max_members`, `max_memory_count`, `max_memory_bytes`, `max_monthly_credits`, `max_sources`, `support_level`, `price_micros`, `currency` (default `USD` for consistency with AD-8), and enabled/disabled flags. Plan definitions use `WorkspaceL"
+covers = ["R79", "R83", "R157", "R158"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "29-3-tenant-subscription-tier-quota-management"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Admin Bulk Operations Console"
+description = '''
+A bulk operations console to query, dry-run, and execute actions across workspaces or members,, để i can respond to abuse, compliance requests, and tenant-wide changes safely and auditably.
+
+Acceptance criteria (v6):
+Given: the admin opens `/admin/saas/bulk-ops`, When: they build a filter, Then: the UI uses a structured filter builder (not free-form NLP) against an allow-list of fields and operators, and the backend returns a paginated preview with exact `COUNT(*)` from the target table. (Actions `assign_role` and `apply_tier` require Stories 29.1 and 29.3; remaining actions can ship independently.)
+
+Given: the admin selects an action from `BulkAction` enum (`archive_inactive_workspaces`, `rotate_api_keys`, `assign_role`, `delete_source_type_memories`, `apply_tier`, `revoke_membership`), When: they click "Dry-run", Then: the system simulates the action, lists affected subjects, estimates affected row count, and reports conflicts without mutating data.
+
+Given: the admin confirms a dry-run and provides an `Idempotency-Key` header, When: the backend executes, Then: it schedules an async `bulk_op_job` (fields: `id`, `actor_id`, `action`, `filter`, `status`, `affected_count`, `processed_count`, `error_count`, `started_at`, `finished_at`, `idempotency_key`), returns `202 Accepted` with `job_id`, and enforces INV-29.2 by rejecting duplicate keys unless request SHA-256 hash matches.
+
+Given: a bulk op is running, When: the admin polls `GET /admin/saas/bulk-ops/{job_id}`, Then: they see progress percent, processed count, failed rows, and a cancel button if the action is in the cancelable set.
+
+Given: any bulk op completes or fails, When: the job finishes, Then: it writes one `audit_events` row per affected subject (`actor_id`, `subject_type`, `subject_id`, `diff_payload`, `idempotency_key`) and a summary row; failed rows are written to `bulk_op_errors` (`job_id`, `subject_type`, `subject_id`, `error_message`, `retryable`) for retry.
+
+And: only Superadmin can execute cross-workspace actions; Workspace Owner can only execute within their own workspace and must hold `settings_write` + `member_remove`. `rotate_api_keys` is marked high-risk and requires explicit password / MFA confirmation.
+
+_FR-103 · AR-17 · AR-18 · UX-DR-PRFAQ-5 · NFR-2 · NFR-5 · INV-29.1 · INV-29.2 · AD-9 · AD-54._
+'''
+verify = "the UI uses a structured filter builder (not free-form NLP) against an allow-list of fields and operators, and the backend returns a paginated preview with exact `COUNT(*)` from the target table. (Actions `assign_role` and `apply_tier` require Stories 29.1 and 29.3; remaining actions can ship indepe"
+covers = ["R80", "R83", "R157", "R158"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "29-4-admin-bulk-operations-console"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Memory Browser & Research Timeline for Analyst"
+description = '''
+A memory browser that lists, filters, and explores research memories with source citation and version history,, để i can verify facts, trace research lineage, and flag outdated or low-confidence claims.
+
+Acceptance criteria (v6):
+Given: the Analyst opens `/dashboard/[workspace_id]/memory-browser`, When: the page loads, Then: it shows a paginated, sortable list of `Memory` rows scoped to the workspace, with default page size 50 and selector 25/50/100, and columns: content snippet, source type, source URL, confidence, created at, updated at, created by, version count, and flag status.
+
+Given: the Analyst uses the filter bar, When: they select source type, confidence range, time range, creator, or search by keyword, Then: the backend applies `workspace_id` filter in SQL WHERE (INV-29.3), plus indexes on `(workspace_id, source_type, confidence)`, `(workspace_id, created_at DESC)`, and `(workspace_id, user_id)` to return results in < 300ms for workspaces up to 100,000 memories.
+
+Given: the Analyst clicks a memory row, When: the detail panel opens, Then: it shows: full content, all source citations with click-to-source, version history (who changed what, when via `MemoryVersion`), linked research threads (via `Memory.research_thread_id` per AD-11), and a "Flag for review" action.
+
+Given: the Analyst flags a memory as outdated or incorrect, When: they submit a note, Then: the system creates a `memory_review_queue` entry (`id`, `memory_id`, `flag_reason`, `flagged_by`, `status`, `created_at`) with status `open`, notifies Owner/Editor, and does not auto-delete or auto-rewrite the memory. v1 phạm vi chỉ flag + notify, không có approval-edit workflow.
+
+Given: the Analyst has only `memory_read` permission, When: they try to flag or edit, Then: the UI hides the actions and the backend rejects with `403`; `memory_write` or `memory_delete` are required for destructive actions.
+
+Given: the Analyst toggles "Research timeline" view, When: the view switches, Then: memories are grouped by `ResearchThread` via `research_thread_id` (AD-11), ordered chronologically, with branch/merge markers when a memory appears in multiple `MemoryRelation` rows.
+
+And: the browser is reachable from the analyst workspace dashboard and is keyboard-navigable / screen-reader friendly.
+
+_FR-104 · AR-17 · UX-DR-PRFAQ-1 · UX-DR-PRFAQ-6 · NFR-1 · NFR-2 · NFR-5 · INV-29.3 · AD-11 · AD-55._
+'''
+verify = "it shows a paginated, sortable list of `Memory` rows scoped to the workspace, with default page size 50 and selector 25/50/100, and columns: content snippet, source type, source URL, confidence, created at, updated at, created by, version count, and flag status"
+covers = ["R79", "R80", "R83", "R157"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "29-5-memory-browser-research-timeline-for-analyst"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Data Governance & Retention Policy Console"
+description = '''
+A governance console to define retention policy, source risk tiers, DNC list, and right-to-delete flows,, để nowing cloud stays compliant with scraped-source ToS and data-subject requests.
+
+Acceptance criteria (v6):
+Given: the Owner opens `/dashboard/[workspace_id]/governance`, When: the page loads, Then: it shows the active retention policy (`memory_retention_days`, `memory_auto_archive_enabled`, `memory_retention_action`), source risk tier mapping, DNC list entries (workspace `WorkspaceDncRecord`), and a "Right-to-delete" request queue.
+
+Given: the Owner edits the retention policy, When: they save, Then: the backend validates the window against source risk tiers (shortest required window wins), schedules the lifecycle job, and logs the change to `audit_events`. Story 28.3 vẫn là nơi định nghĩa policy mặc định; Story 29.6 chỉ cung cấp UI console.
+
+Given: a source risk tier is changed from `low` to `high`, When: the change is saved, Then: the system pauses all active scrapes for that source type across the workspace and shows a warning requiring explicit opt-in before resuming.
+
+Given: the Owner receives a right-to-delete request, When: they approve it, Then: the system runs a dry-run listing affected `Memory` rows, versions, and relations, and only purges after explicit confirmation; bulk deletion > 100,000 rows is chunked into 1,000-row batches with progress and cancel-ability.
+
+Given: a DNC phone/email/tax code is added to workspace DNC (`WorkspaceDncRecord`), When: the entry is saved, Then: it propagates to the workspace blacklist within < 1s, suppresses future scraping/messaging for that value, and writes an `audit_events` entry.
+
+Given: the platform is configured to use a global DNC list (Epic 25.6, `global_dnc_records` or platform-level list), When: a workspace entry conflicts with a global entry, Then: the global entry wins and the workspace entry is marked `superseded_by_global`. (Deploy mode flag `GLOBAL_DNC_ENABLED` controls whether the global list is consulted.)
+
+Given: self-host vs cloud deployment, When: the policy is published, Then: it clearly states that self-host users retain responsibility for source compliance, while cloud Nowing acts as a processor with documented retention windows (tái khẳng định Story 28.3).
+
+And: archived rows (via `archived_at` per AD-28.3) are reversible (unarchive) within 7 days; right-to-delete after hard delete is not reversible. Bulk lifecycle actions are idempotent (INV-29.2) and auditable (AR-18).
+
+_FR-97 · FR-104 · AR-13 · AR-17 · AR-18 · UX-DR-PRFAQ-5 · UX-DR-PRFAQ-6 · NFR-1 · NFR-2 · NFR-5 · INV-28.2 · INV-29.2 · AD-28.3._
+'''
+verify = "it shows the active retention policy (`memory_retention_days`, `memory_auto_archive_enabled`, `memory_retention_action`), source risk tier mapping, DNC list entries (workspace `WorkspaceDncRecord`), and a \"Right-to-delete\" request queue"
+covers = ["R78", "R79", "R80", "R83", "R153", "R157", "R158"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "29-6-data-governance-retention-policy-console"
+

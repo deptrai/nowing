@@ -192,7 +192,7 @@ export default function ScraperRulesPage() {
 
 					<div className="flex gap-2">
 						<Button onClick={handleSave} disabled={loading}>
-							Save
+							{t("save_btn")}
 						</Button>
 						<Button variant="secondary" onClick={handleTrip} disabled={loading}>
 							{t("scrapers_trip")}

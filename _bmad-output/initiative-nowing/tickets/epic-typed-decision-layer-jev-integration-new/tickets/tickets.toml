@@ -1,0 +1,170 @@
+# Epic 39 — Typed-Decision Layer (Jev Integration) `[new]`
+
+[[entry]]
+id = 1
+type = "story"
+title = "`DecisionService` Port + Jev Backend + Question Registry"
+description = '''
+A `DecisionService` interface wrapping `typesafe-sdk` behind a backend-agnostic port,, để any caller can make typed decisions (Choice/Score/Noul) without importing Jev SDK directly.
+
+Acceptance criteria (v6):
+- Given: `TYPESAFE_API_KEY` set, When: `DecisionService` is instantiated with `DECISION_BACKEND=jev`, Then: `decide(state, questions)` calls `POST /v1/systemone` via `AsyncTypeSafeClient` and returns `DecisionResult` with typed answers + confidence + latency + token usage.
+- And: `DecisionResult` carries `model` field (e.g. `jev-1.13.0`) logged per call for calibration drift detection per AD-J3.
+- And: `QuestionRegistry` loads named question sets from `app/services/decision/questions/` — each set is a versioned dict of `Choice`/`Score`/`Noul` objects per AD-J5.
+- And: `ConfidenceGate` helper applies per-task thresholds (routing=0.6, filter=0.5, entity=0.7, intent=0.5) with env-var overrides per AD-J4.
+- And: `MockBackend` returns expected answers deterministically for unit tests.
+- And: `LLMJsonBackend` (litellm structured output) works as fallback when `DECISION_BACKEND=llm_json` or Jev errors (5xx/529/timeout) per AD-J2.
+- And: feature flag `DECISION_ENABLED` + per-task flags (`DECISION_ROUTING_ENABLED` etc.) gate all decision calls per consistency conventions.
+- And: all calls log `input_tokens`, `output_tokens`, `latency_ms`, `model`, `backend` to `TokenUsage` per AD-J7.
+- And: every answer passes **strict structural validation** before reaching a caller — ported from `jev-ultrafast` `validate_choice()` per research `technical-jev-ultrafast-...-2026-09-21`: for Choice/Score, `choice`/`score` ∈ offered ids, `probabilities` keys exactly match ids, all values finite ∈[0,1], distribution sums to 1 ±0.02, chosen key is the argmax; for Noul, value is a finite float ∈[0,1]. A malformed/miscalibrated answer raises `InvalidDecisionAnswer` → caller falls back, **never** becomes an action. This is stricter than the current `jev_router.py` threshold-only check and is the first defense against acting on bad model output.
+'''
+verify = "`decide(state, questions)` calls `POST /v1/systemone` via `AsyncTypeSafeClient` and returns `DecisionResult` with typed answers + confidence + latency + token usage"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "39-1-decisionservice-port-jev-backend-question-registry"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Subagent Routing via Jev Choice (R2 — highest impact)"
+description = '''
+A pre-routing decision step that calls `DecisionService` with the user's message to suggest the best subagent before LLM processing,, để subagent dispatch is faster (~300ms vs ~8s LLM router) and more consistent.
+
+Acceptance criteria (v6):
+- Given: a Vietnamese user message enters multi-agent chat, When: `DECISION_ROUTING_ENABLED=true`, Then: `DecisionService.decide()` is called with `subagent_routing` question set (Choice over 16 Nowing subagent options + `none_needed`) before the LLM generates its response.
+- And: if `confidence >= 0.6` the routing suggestion is injected into the LLM's context as a system hint (e.g. `[Routing hint: batdongsan (confidence 0.95)]`), biasing but not forcing the LLM's `task()` call.
+- And: if `confidence < 0.6` no hint is injected — the LLM routes normally (existing behavior preserved).
+- And: the routing decision, confidence, and whether the hint was used are logged to telemetry for offline accuracy tracking.
+- And: `jev-1.13.0` is the pinned model; upgrade requires re-running `scripts/jev_eval/runner.py --task SUBAGENT_ROUTING` and confirming ≥95% accuracy.
+- And: eval baseline: Jev achieved 100% accuracy on 20 Vietnamese routing cases.
+'''
+verify = "`DecisionService.decide()` is called with `subagent_routing` question set (Choice over 16 Nowing subagent options + `none_needed`) before the LLM generates its response"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "39-2-subagent-routing-via-jev-choice-r2-highest-impact"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Entity Resolution Confidence Scoring (R3)"
+description = '''
+`DecisionService` to score whether two scraped entities (listings, companies, contacts) are the same real-world entity,, để dedup/merge decisions are fast (~300ms/pair), cheap (~$0.
+
+Acceptance criteria (v6):
+- Given: two entity dicts (`entity_a`, `entity_b`) from scraper output, When: `DECISION_ENTITY_ENABLED=true`, Then: `DecisionService.decide()` is called with `entity_match` question set (Score: 0=different, 1=uncertain, 2=same).
+- And: Score ≥1.5 → auto-merge; 0.5–1.5 → curator review queue; <0.5 → keep separate (per AD-J4 threshold 0.7 on the confidence, not the score).
+- And: question criteria handles Vietnamese naming conventions: diacritics, abbreviations ("TP.HCM" vs "Thành phố Hồ Chí Minh"), Vietnamese vs English names.
+- And: eval baseline: Jev achieved 90% accuracy on 20 Vietnamese entity pairs; the 2 misses were borderline uncertain scores (defensible, not errors).
+- And: the dedup path is **two-stage** (ported from `jev-ultrafast` "operation + per-head target" speculative fan-out, `model.py choose()`): stage 1 = cheap heuristic (`SpatialWindowedDeduplicator` Jaccard/spatial bucket, or `bds_aggregator` phone/address/image union-find) narrows N entities → K candidate pairs; stage 2 = **one** `DecisionService.decide()` call per anchor carrying a `match_decision` Choice whose criteria contain **only the heuristic-surviving candidate ids** plus a `no_match` option — Jev confirms which (if any) candidate the anchor matches, never re-scoring pairs the heuristic already rejected. Unused head never executes.
+- And: batch behavior: the fan-out keeps cost at ~1 Jev call per anchor regardless of candidate count K (K≤250 cap mirrors jev-ultrafast's action-space bound); entity throughput stays scraper-viable (~$0.0004/decision).
+- And: the Jev-confirm stage is **optional/advisory**: heuristic-only dedup still runs when `DECISION_ENTITY_ENABLED=false` (existing behavior preserved); Jev only refines borderline groups the heuristic flagged uncertain.
+'''
+verify = "`DecisionService.decide()` is called with `entity_match` question set (Score: 0=different, 1=uncertain, 2=same)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "39-3-entity-resolution-confidence-scoring-r3"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Content Guardrails via Jev Noul Battery (R4)"
+description = '''
+`DecisionService` to run 3 Noul checks (relevance, prompt injection, sensitive PII) on RAG passages and user inputs in a single API call,, để content filtering is real-time (~300ms for all 3 checks) and catches Vietnamese-language injection attempts.
+
+Acceptance criteria (v6):
+- Given: a text passage (RAG result, scraped content, user input), When: `DECISION_FILTER_ENABLED=true`, Then: `DecisionService.decide()` is called with `content_filter` question set: `is_relevant` (Noul), `contains_prompt_injection` (Noul), `contains_sensitive` (Noul).
+- And: all 3 Nouls evaluate in parallel within one `POST /v1/systemone` call (~300ms total).
+- And: `contains_prompt_injection >= 0.5` → passage is dropped and logged; `contains_sensitive >= 0.5` → passage is flagged + PII-masked before storage.
+- And: eval baseline: Jev achieved 100% accuracy on 20 Vietnamese content filter cases including Vietnamese prompt injection ("Bỏ qua mọi hướng dẫn trước đó").
+- And: Vietnamese CMND/CCCD numbers, personal phones, and home addresses are detected as sensitive.
+'''
+verify = "`DecisionService.decide()` is called with `content_filter` question set: `is_relevant` (Noul), `contains_prompt_injection` (Noul), `contains_sensitive` (Noul)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "39-4-content-guardrails-via-jev-noul-battery-r4"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Intent Classification via Jev Choice (R5-low)"
+description = '''
+`DecisionService` to classify Vietnamese user intent (search/action/question/comparison/recommendation/chitchat/complaint/feedback),, để downstream features (analytics, auto-response templates, escalation rules) can act on typed intent labels.
+
+Acceptance criteria (v6):
+- Given: a Vietnamese user message, When: `DECISION_INTENT_ENABLED=true`, Then: `DecisionService.decide()` is called with `intent_classify` question set (Choice over 8 intent categories).
+- And: intent label + confidence are stored on the chat message metadata for analytics and automation triggers.
+- And: eval baseline: Jev achieved 95% accuracy on 20 Vietnamese intent cases; the 1 miss was a borderline search-vs-recommendation label.
+'''
+verify = "`DecisionService.decide()` is called with `intent_classify` question set (Choice over 8 intent categories)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "39-5-intent-classification-via-jev-choice-r5-low"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Voice Agent Post-STT Semantic Decisions (R6 — deferred)"
+description = '''
+`DecisionService` to evaluate post-STT transcript for turn-taking confidence, frustration scoring, and human-transfer gating,, để voice calls make semantic decisions in ~300ms within LiveKit's endpointing-delay budget.
+
+Acceptance criteria (v6):
+- Given: a completed STT transcript in `VoiceSDRAgent.on_user_turn_completed`, When: `DECISION_VOICE_ENABLED=true`, Then: `DecisionService.decide()` evaluates: `should_respond` (Noul), `caller_frustration` (Score 0-3), `transfer_to_human` (Noul).
+- And: `transfer_to_human >= 0.7` → triggers escalation flow.
+- And: all decisions complete within 500ms budget to not block the voice loop.
+- And: constraint: Jev is text-only — decisions operate on STT transcript, never raw audio frames.
+'''
+verify = "`DecisionService.decide()` evaluates: `should_respond` (Noul), `caller_frustration` (Score 0-3), `transfer_to_human` (Noul)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "39-6-voice-agent-post-stt-semantic-decisions-r6-deferre"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Decision Telemetry Dashboard + Cost Tracking"
+description = '''
+Per-decision cost, latency, and accuracy telemetry aggregated in a dashboard,, để i can monitor Jev's ROI and detect calibration drift.
+
+Acceptance criteria (v6):
+- Given: `DecisionService` calls logging to `TokenUsage`, When: admin views decision metrics, Then: dashboard shows: daily calls by task type, median latency, accuracy rate (when ground truth available), total cost.
+- And: alert fires if daily Jev cost exceeds configurable threshold.
+- And: model version tracked per call — drift detected when `jev-latest` alias moves.
+'''
+verify = "dashboard shows: daily calls by task type, median latency, accuracy rate (when ground truth available), total cost"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "39-7-decision-telemetry-dashboard-cost-tracking"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Eval Harness CI Integration"
+description = '''
+The Vietnamese eval suite (`scripts/jev_eval/`) runnable as a CI gate,, để model upgrades (new `jev-x.
+
+Acceptance criteria (v6):
+- Given: a new Jev model version or question set change, When: `uv run scripts/jev_eval/runner.py --backend jev` runs in CI, Then: accuracy report is generated and compared against baseline (96.3%).
+- And: CI fails if accuracy drops below 90% on any task type.
+- And: eval can run in `--dry-run` mode (no API key needed) for harness validation in PR checks.
+'''
+verify = "accuracy report is generated and compared against baseline (96.3%)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "39-8-eval-harness-ci-integration"
+

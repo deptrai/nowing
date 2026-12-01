@@ -1,0 +1,85 @@
+# Epic 17 — E-commerce Intelligence
+
+[[entry]]
+id = 1
+type = "story"
+title = "Lazada Product Data"
+description = '''
+Product data from Lazada Vietnam including price, seller, ratings, and variants,, để i can perform pricing analysis and competitor tracking.
+
+Acceptance criteria (v6):
+- Given: the `Medirus` `x_lazada_search` / `x_lazada_product` MCP tool is available and returns product data, When: a user searches by product keyword, Then: product listings are returned with: title, price, original price, discount, rating, review count, seller name, variants.
+- Given: product data is fetched from Medirus, When: normalized to `Chunk[]`, Then: `metadata.source: 'medirus_adapter'`, `sourceId` (stable: normalized `title` + `seller_id` + `sku` if available), `domain: 'lazada.vn'`, `fetchedAt`, `contentType: 'product'` are set.
+- Given: the Medirus tool returns anti-bot/captcha, When: the adapter handles it, Then: it propagates `degraded=true` with `degradation_reason: ANTI_BOT`; no in-house Playwright crawler is built inside Nowing.
+- Given: a `Chunk[]` batch, When: `NowingIngestService.ingest()` is called, Then: it calls `POST /v1/ingest/scraper` and returns `ingestJobId`.
+- Given: the user queries product data, When: the agent calls `chainlens-research` `POST /api/v1/search`, Then: indexed results are returned with citations.
+
+**Validation:**
+- Integration test: `test_lazada_scrape.py` — product data extracted
+- Unit test: `test_lazada_to_chunks.py` — `sourceId` stable
+- Anti-bot test: `test_lazada_graceful_degradation.py` — backs off on 403/CAPTCHA
+- Integration test: `test_lazada_ingest_chainlens.py` — chunks sent to `chainlens-research`
+
+_AD-34 · AD-35 · AD-SOC-1 · AD-SOC-9 · Method: Consumes Medirus MCP tool / Fast API JSON_
+
+> **Medirus Delegation Note (AD-SOC-1 & AD-SOC-9):** Do NOT build in-house Lazada Playwright crawlers inside Nowing. Raw product scraping and anti-bot proxy rotation are delegated to Medirus (`x_lazada_search` / `x_lazada_product` MCP tools). Nowing focuses on `LazadaLeadAdapter`, schema normalization into `ecommerce_products`, Confidence Gate verification, and `chainlens-research` ingestion.
+'''
+verify = "product listings are returned with: title, price, original price, discount, rating, review count, seller name, variants"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "17-1-lazada-product-data"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Shopee Vietnam In-House Scraper & Price Normalization"
+description = '''
+Product data from Shopee Vietnam (70%+ market share) via internal fast JSON API (`/api/v4/search/search_items` and `/api/v4/item/get`),, để i can track products, historical units sold, ratings, and price history with high performance (<200ms) without headless browser overhead.
+
+Acceptance criteria (v6):
+- Given: search parameters (keyword, sort by relevancy/sales/price), When: `ShopeeScraper.search_items()` is called, Then: it queries `https://shopee.vn/api/v4/search/search_items` with mobile headers (`User-Agent: Shopee/3.x`, `x-api-source: rsrc`) and residential VN proxy, returning paginated items within $\le 200$ms.
+- Given: item price from Shopee API, When: parsed, Then: the engine divides price by `100,000` using `Decimal(raw_price) / Decimal("100000")` quantized to `NUMERIC(18, 2)` with `ROUND_HALF_UP` (preventing floating point inaccuracies) and saves into `ecommerce_products.current_price` and `original_price`.
+- Given: item data is fetched, When: stored in PostgreSQL, Then: it executes an idempotent UPSERT on `(platform, item_id, shop_id)` and records a new entry into `ecommerce_price_history` ONLY when `new_price != last_recorded_price` (time-series deduplication).
+- Given: product details request (`item_id`, `shop_id`), When: calling `ShopeeScraper.get_item_detail()`, Then: it returns full specs, description, brand, shop location, rating count breakdown, and historical units sold.
+- Given: Shopee API returns 429 or CAPTCHA, When: detected, Then: `ScraperPlatformAccountRotator` rotates proxies with backoff jitter and returns `degraded=true` if all retries are exhausted.
+
+**Validation & Testing:**
+- Unit test: `test_shopee_price_scaling.py` — verifies `Decimal` division by 100,000 and bounds sanity check.
+- Integration test: `test_shopee_search_and_upsert.py` — checks idempotent PostgreSQL persistence and price deduplication.
+- Mutation gate target: `ShopeeScraper.normalizer` $\ge 85\%$ mutation score.
+
+_AD-EC-1 · AD-EC-2 · AD-EC-3 · AD-EC-4 · Governed by `architecture-shopee-ecommerce-2026-08-15`_
+'''
+verify = "it queries `https://shopee.vn/api/v4/search/search_items` with mobile headers (`User-Agent: Shopee/3.x`, `x-api-source: rsrc`) and residential VN proxy, returning paginated items within $\\le 200$ms"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "17-2-shopee-vietnam-in-house-scraper-price-normalizatio"
+
+[[entry]]
+id = 5
+type = "story"
+title = "TikTok Shop Product & Trending SKUs Ingestion"
+description = '''
+Product, pricing, and sales volume data from TikTok Shop Vietnam,, để i can analyze viral e-commerce trends, top KOC promoted products, and competitive pricing.
+
+Acceptance criteria (v6):
+- Given: the `Medirus` `x_tiktok_shop_products` MCP tool is available, When: a user provides a search query or category, Then: product listings are returned with title, current price (using divisor `1.0`), units sold, shop name, rating, and creator/affiliate metrics.
+- Given: product data is fetched from Medirus, When: normalized and stored, Then: records are saved into `ecommerce_products` with `platform: 'tiktok_shop'` and linked to `ecommerce_price_history`.
+- Given: historical product runs, When: analyzed, Then: the engine calculates sales velocity `(sold_t2 - sold_t1) / delta_days` to classify trending breakout SKUs.
+- Given: an AI Agent session, When: calling `ecommerce_search_products(platform='tiktok_shop', query=...)`, Then: top trending products with sales velocity metrics are returned.
+
+_AD-EC-1 · AD-EC-2 · AD-EC-3 · AD-EC-6 · AD-SOC-1 · AD-SOC-2 · AD-SOC-9_
+
+> **Medirus Delegation Note (AD-SOC-1, AD-SOC-2 & AD-SOC-9):** Do NOT build anti-tamper TikTok signature bridges (`msToken`, `_signature`) inside Nowing. Raw TikTok Shop scraping and crawler sessions are delegated to Medirus (`x_tiktok_shop_products` MCP tool). Nowing focuses on `TikTokShopLeadAdapter`, schema mapping into `ecommerce_products` / `ecommerce_price_history`, trending sales velocity calculations, and AI Agent query tools.
+'''
+verify = "product listings are returned with title, current price (using divisor `1.0`), units sold, shop name, rating, and creator/affiliate metrics"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "17-5-tiktok-shop-product-trending-skus-ingestion"
+

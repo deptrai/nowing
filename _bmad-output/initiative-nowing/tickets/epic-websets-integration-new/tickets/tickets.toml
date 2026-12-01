@@ -1,0 +1,46 @@
+# Epic 41 — Websets Integration `[new]`
+
+[[entry]]
+id = 1
+type = "story"
+title = "Websets API Client & Idle Webhook Handler"
+description = '''
+A `WebsetsService` in `app/services/` that creates websets via `POST /v1/websets` with `metadata, để nowing can launch a ChainLens dataset build and be notified when verified entities are ready to import — without any local scraping or enrichment.
+
+Acceptance criteria (v6):
+- Given: `CHAINLENS_API_KEY` configured, When: Nowing creates a webset, Then: the client sends `Authorization: Bearer <key>` (reusing `app/services/chainlens/auth.py` outbound headers + timeout/circuit-breaker conventions from Story 40.5) and passes `metadata.webhookUrl = {BACKEND_URL}/api/v1/webhooks/chainlens/webset-idle?t=<per_webset_secret>` — reusing `app/config/urls.py` `BACKEND_URL` (prod: `BACKEND_URL=https://api.nowing.net`, no new env var).
+- And: `GET /v1/websets/:id/items` is consumed with keyset cursor pagination (`limit ≤ 100`, `status=ready,verified` filter) — full drain loops until `nextCursor` absent.
+- And: a new `LeadSourceAdapter` at `app/lead_intelligence/adapters/websets.py` registered in `LeadSourceAdapterRegistry` (Story 21.15 pattern): when a campaign spec selects source `websets`, the adapter calls `POST /v1/websets`, inserts the `webset_campaigns` row, and returns `status='pending'` — websets is async, so leads do NOT appear in the `execute` response; they arrive via webhook import into the same campaign.
+- And: inbound `POST /api/v1/webhooks/chainlens/webset-idle` mounts on the existing `app/routes/chainlens_webhooks.py` router (prefix `/api/v1/webhooks/chainlens`, Story 20.8) and validates the per-webset secret token from the `t` query param (constant-time compare, stored in a new `webset_campaigns` table — alembic migration with `webset_id` UNIQUE indexed, `campaign_id`, `workspace_id`, `webhook_secret`, `stats` JSONB, `last_delivery_id`, `imported_count`; the indexed `webset_id` lookup is required because the webhook payload carries only `websetId`) and returns 2xx quickly (< 1s); invalid/missing token → 401 without touching business logic.
+- And: token-in-URL is the primary auth because ChainLens `webset.idle` delivery (`apps/worker/src/lib/webhook-delivery.service.ts`) sends plain JSON with no signature header — unlike monitor webhooks which are HMAC-SHA256 signed via `X-ChainLens-Signature` (`pulse-webhook.processor.ts`, `subscription.hmacSecret`). Adding HMAC signing to webset.idle is a cross-repo follow-up on the ChainLens side, not a blocker for this story.
+- And: a valid `webset.idle` payload (`websetId`, `stats`, `costDollars`) enqueues a Celery import task idempotently — duplicate deliveries (retry 2s/8s/32s) must not trigger duplicate imports (dedup by `id` UUID stored in Redis/DB).
+- And: if ChainLens is unreachable or returns 5xx, the client fails fast per the 40.5 timeout contract; workspace callers receive a typed `degraded` result, never a hang.
+'''
+verify = "the client sends `Authorization: Bearer <key>` (reusing `app/services/chainlens/auth.py` outbound headers + timeout/circuit-breaker conventions from Story 40.5) and passes `metadata.webhookUrl = {BACKEND_URL}/api/v1/webhooks/chainlens/webset-idle?t=<per_webset_secret>` — reusing `app/config/urls.py`"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "41-1-websets-api-client-idle-webhook-handler"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Websets→Lead Mapper, Billing Gate & Source Badge"
+description = '''
+Verified webset entities to be mapped into Nowing leads with per-lead credit debit and a `websets` source badge on the Lead Matrix,, để dataset results flow into the same campaign/lead pipeline as every other source with correct billing and provenance.
+
+Acceptance criteria (v6):
+- Given: an import task for a `webset.idle` event, When: items are fetched with `status=ready`, Then: each entity's `enrichments` cells (Record<colKey, {value, status, groundingUrl}>) are mapped onto the Nowing `Lead` schema: `source = 'websets'`, `source_url` = entity/grounding URL, company/contact fields from mapped columns; unmapped columns land in lead `metadata.websets` for forward-compat.
+- And: only `ready`/`verified` entities import — `pending_verification`, `rejected`, `failed`, `quota_exceeded` are skipped and counted in the import summary.
+- And: the billing gate soft-locks credits before import and debits **per successfully imported lead** at the existing 1.5 credits/lead rate (Epic 40 pricing unchanged); insufficient balance stops import with `quota_exceeded` surfaced to the campaign result.
+- And: import is idempotent per (websetId, entityId) — re-running a drained webset never duplicates leads or double-debits credits.
+- And: UX surface covers three points: (a) a `websets` entry added to the `SOURCE_FILTERS` chip list and the filter predicate in `nowing_web/components/leads/NowingLeadMatrix.tsx` (~lines 65-66 chips, ~lines 160-172 predicate); (b) a `websets` source badge/tag on imported leads in Lead Matrix / Split-Canvas; (c) `PlanSummaryCard` renders `status='pending'` for the websets allocation as a non-error state (e.g. "Đang xây dataset qua ChainLens…" badge with spinner/pulse styling) — distinct from `degraded`, since async dataset build is the normal path, not a failure. No new pages, no webset management UI (webset CRUD/build UX lives in the ChainLens dashboard).
+'''
+verify = "each entity's `enrichments` cells (Record<colKey, {value, status, groundingUrl}>) are mapped onto the Nowing `Lead` schema: `source = 'websets'`, `source_url` = entity/grounding URL, company/contact fields from mapped columns; unmapped columns land in lead `metadata.websets` for forward-compat"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "41-2-websets-lead-mapper-billing-gate-source-badge"
+

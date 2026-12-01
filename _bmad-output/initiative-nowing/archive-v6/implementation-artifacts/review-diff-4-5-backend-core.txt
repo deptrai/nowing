@@ -1,0 +1,1584 @@
+diff --git a/nowing_backend/app/config/__init__.py b/nowing_backend/app/config/__init__.py
+index 394ca1fd0..99452b935 100644
+--- a/nowing_backend/app/config/__init__.py
++++ b/nowing_backend/app/config/__init__.py
+@@ -24,6 +24,28 @@ os.environ.setdefault("OR_APP_NAME", "Nowing")
+ os.environ.setdefault("OR_SITE_URL", "https://nowing.com")
+ 
+ 
++def _env_float(name: str, default: float) -> float:
++    raw = os.getenv(name)
++    if raw is None:
++        return default
++    try:
++        return float(raw)
++    except ValueError:
++        print(f"Warning: Invalid {name}={raw!r}; using default {default}")
++        return default
++
++
++def _env_int(name: str, default: int) -> int:
++    raw = os.getenv(name)
++    if raw is None:
++        return default
++    try:
++        return int(raw)
++    except ValueError:
++        print(f"Warning: Invalid {name}={raw!r}; using default {default}")
++        return default
++
++
+ @lru_cache(maxsize=8)
+ def _read_global_config_yaml(path_str: str) -> dict:
+     """Read and parse ``global_llm_config.yaml`` once per resolved path.
+@@ -578,6 +600,17 @@ class Config:
+         os.getenv("NOWING_CONNECTOR_DISCOVERY_TTL_SECONDS", "30")
+     )
+ 
++    # Memory auto-extraction defaults.
++    MEMORY_AUTO_EXTRACT_ENABLED = (
++        os.getenv("MEMORY_AUTO_EXTRACT_ENABLED", "true").strip().lower() == "true"
++    )
++    MEMORY_AUTO_EXTRACT_CONFIDENCE = _env_float(
++        "MEMORY_AUTO_EXTRACT_CONFIDENCE", 0.7
++    )
++    MEMORY_AUTO_EXTRACT_MAX_ITEMS = _env_int(
++        "MEMORY_AUTO_EXTRACT_MAX_ITEMS", 3
++    )
++
+     NOWING_PUBLIC_URL = os.getenv("NOWING_PUBLIC_URL")
+     NEXT_FRONTEND_URL = os.getenv("NEXT_FRONTEND_URL") or NOWING_PUBLIC_URL
+     # Backend URL to override the http to https in the OAuth redirect URI
+diff --git a/nowing_backend/app/db.py b/nowing_backend/app/db.py
+index 46a0a7f37..23cae4020 100644
+--- a/nowing_backend/app/db.py
++++ b/nowing_backend/app/db.py
+@@ -18,6 +18,7 @@ from sqlalchemy import (
+     CheckConstraint,
+     Column,
+     Enum as SQLAlchemyEnum,
++    Float,
+     ForeignKey,
+     Index,
+     Integer,
+@@ -388,6 +389,12 @@ class Permission(StrEnum):
+     AUTOMATIONS_DELETE = "automations:delete"
+     AUTOMATIONS_EXECUTE = "automations:execute"
+ 
++    # Memory
++    MEMORY_CREATE = "memory:create"
++    MEMORY_READ = "memory:read"
++    MEMORY_UPDATE = "memory:update"
++    MEMORY_DELETE = "memory:delete"
++
+     # Full access wildcard
+     FULL_ACCESS = "*"
+ 
+@@ -448,6 +455,10 @@ DEFAULT_ROLE_PERMISSIONS = {
+         Permission.AUTOMATIONS_READ.value,
+         Permission.AUTOMATIONS_UPDATE.value,
+         Permission.AUTOMATIONS_EXECUTE.value,
++        # Memory (no delete)
++        Permission.MEMORY_CREATE.value,
++        Permission.MEMORY_READ.value,
++        Permission.MEMORY_UPDATE.value,
+     ],
+     "Viewer": [
+         # Documents (read only)
+@@ -481,6 +492,8 @@ DEFAULT_ROLE_PERMISSIONS = {
+         Permission.PUBLIC_SHARING_VIEW.value,
+         # Automations (read only)
+         Permission.AUTOMATIONS_READ.value,
++        # Memory (read only)
++        Permission.MEMORY_READ.value,
+     ],
+ }
+ 
+@@ -542,6 +555,36 @@ class ExternalChatAccountMode(StrEnum):
+     SELF_HOST_BYO = "self_host_byo"
+ 
+ 
++class MemoryType(StrEnum):
++    """Kind of long-term memory being stored."""
++
++    SEMANTIC = "semantic"
++    EPISODIC = "episodic"
++    PROCEDURAL = "procedural"
++    WORKING = "working"
++
++
++class MemorySourceType(StrEnum):
++    """Origin of a memory fact."""
++
++    DOCUMENT = "document"
++    CHAT_MESSAGE = "chat_message"
++    SCRAPER_RUN = "scraper_run"
++    MANUAL = "manual"
++    UNKNOWN = "unknown"
++
++
++class MemoryRelationType(StrEnum):
++    """Relationship between a memory and another entity."""
++
++    RELATED = "related"
++    DERIVED_FROM = "derived_from"
++    CORRECTS = "corrects"
++    SOURCE_DOCUMENT = "source_document"
++    SOURCE_CHAT = "source_chat"
++    SOURCE_RUN = "source_run"
++
++
+ class ExternalChatHealthStatus(StrEnum):
+     UNKNOWN = "unknown"
+     OK = "ok"
+@@ -666,6 +709,12 @@ class NewChatThread(BaseModel, TimestampMixin):
+         nullable=True,
+         index=True,
+     )
++    research_thread_id = Column(
++        Integer,
++        ForeignKey("research_threads.id", ondelete="SET NULL"),
++        nullable=True,
++        index=True,
++    )
+ 
+     # Relationships
+     workspace = relationship("Workspace", back_populates="new_chat_threads")
+@@ -692,6 +741,11 @@ class NewChatThread(BaseModel, TimestampMixin):
+         foreign_keys=[external_chat_binding_id],
+         back_populates="threads",
+     )
++    research_thread = relationship(
++        "ResearchThread",
++        foreign_keys=[research_thread_id],
++        back_populates="new_chat_threads",
++    )
+ 
+ 
+ class NewChatMessage(BaseModel, TimestampMixin):
+@@ -1726,8 +1780,6 @@ class Workspace(BaseModel, TimestampMixin):
+         Text, nullable=True, default=""
+     )  # User's custom instructions
+ 
+-    shared_memory_md = Column(Text, nullable=True, server_default="")
+-
+     # Connection/model role bindings.
+     # Note: ID values preserve the existing convention:
+     #   - 0: Auto mode
+@@ -1760,6 +1812,10 @@ class Workspace(BaseModel, TimestampMixin):
+         server_default="archive",
+     )
+ 
++    memory_auto_extract_enabled = Column(
++        Boolean, nullable=False, default=True, server_default="true"
++    )
++
+     user_id = Column(
+         UUID(as_uuid=True), ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+     )
+@@ -1866,6 +1922,23 @@ class Workspace(BaseModel, TimestampMixin):
+         order_by="WorkspaceMcpToolSetting.tool_name",
+         cascade="all, delete-orphan",
+     )
++    research_threads = relationship(
++        "ResearchThread",
++        back_populates="workspace",
++        order_by="ResearchThread.created_at.desc()",
++        cascade="all, delete-orphan",
++    )
++    memories = relationship(
++        "Memory",
++        back_populates="workspace",
++        order_by="Memory.created_at.desc()",
++        cascade="all, delete-orphan",
++    )
++    memory_relations = relationship(
++        "MemoryRelation",
++        back_populates="workspace",
++        cascade="all, delete-orphan",
++    )
+ 
+ 
+ class WorkspaceMcpToolSetting(BaseModel, TimestampMixin):
+@@ -1892,6 +1965,202 @@ class WorkspaceMcpToolSetting(BaseModel, TimestampMixin):
+     workspace = relationship("Workspace", back_populates="mcp_tool_settings")
+ 
+ 
++class ResearchThread(BaseModel, TimestampMixin):
++    """Container for a chain of related chat sessions that share memory."""
++
++    __tablename__ = "research_threads"
++
++    workspace_id = Column(
++        Integer,
++        ForeignKey("workspaces.id", ondelete="CASCADE"),
++        nullable=False,
++        index=True,
++    )
++    created_by_id = Column(
++        UUID(as_uuid=True),
++        ForeignKey("user.id", ondelete="SET NULL"),
++        nullable=True,
++        index=True,
++    )
++    title = Column(String(500), nullable=True)
++    current_chat_thread_id = Column(
++        Integer,
++        ForeignKey("new_chat_threads.id", ondelete="SET NULL"),
++        nullable=True,
++        index=True,
++    )
++    updated_at = Column(
++        TIMESTAMP(timezone=True),
++        nullable=False,
++        default=lambda: datetime.now(UTC),
++        onupdate=lambda: datetime.now(UTC),
++    )
++
++    workspace = relationship("Workspace", back_populates="research_threads")
++    created_by = relationship("User", back_populates="research_threads")
++    current_chat_thread = relationship(
++        "NewChatThread",
++        foreign_keys=[current_chat_thread_id],
++        uselist=False,
++    )
++    new_chat_threads = relationship(
++        "NewChatThread",
++        back_populates="research_thread",
++        foreign_keys="NewChatThread.research_thread_id",
++    )
++    memories = relationship(
++        "Memory",
++        back_populates="research_thread",
++        cascade="all, delete-orphan",
++    )
++
++
++class Memory(BaseModel, TimestampMixin):
++    """A single, embedded long-term memory fact."""
++
++    __tablename__ = "memories"
++    __table_args__ = (
++        Index(
++            "ix_memories_embedding",
++            "embedding",
++            postgresql_using="hnsw",
++            postgresql_ops={"embedding": "vector_cosine_ops"},
++        ),
++        Index(
++            "ix_memories_content_search",
++            text("to_tsvector('english', content)"),
++            postgresql_using="gin",
++        ),
++    )
++
++    workspace_id = Column(
++        Integer,
++        ForeignKey("workspaces.id", ondelete="CASCADE"),
++        nullable=True,
++        index=True,
++    )
++    created_by_id = Column(
++        UUID(as_uuid=True),
++        ForeignKey("user.id", ondelete="SET NULL"),
++        nullable=True,
++        index=True,
++    )
++    research_thread_id = Column(
++        Integer,
++        ForeignKey("research_threads.id", ondelete="SET NULL"),
++        nullable=True,
++        index=True,
++    )
++    type = Column(
++        SQLAlchemyEnum(
++            MemoryType,
++            name="memory_type",
++            create_type=False,
++            values_callable=lambda x: [e.value for e in x],
++        ),
++        nullable=False,
++        default=MemoryType.SEMANTIC,
++        index=True,
++    )
++    content = Column(Text, nullable=False)
++    embedding = Column(Vector(config.embedding_model_instance.dimension), nullable=False)
++    source_type = Column(
++        SQLAlchemyEnum(
++            MemorySourceType,
++            name="memory_source_type",
++            create_type=False,
++            values_callable=lambda x: [e.value for e in x],
++        ),
++        nullable=False,
++        default=MemorySourceType.UNKNOWN,
++    )
++    source_id = Column(Integer, nullable=True, index=True)
++    tags = Column(ARRAY(String), nullable=True, default=list)
++    confidence = Column(Float, nullable=False, default=1.0, server_default="1.0")
++    updated_at = Column(
++        TIMESTAMP(timezone=True),
++        nullable=False,
++        default=lambda: datetime.now(UTC),
++        onupdate=lambda: datetime.now(UTC),
++    )
++
++    workspace = relationship("Workspace", back_populates="memories")
++    created_by = relationship("User", back_populates="memories")
++    research_thread = relationship("ResearchThread", back_populates="memories")
++    versions = relationship(
++        "MemoryVersion",
++        back_populates="memory",
++        order_by="MemoryVersion.created_at",
++        cascade="all, delete-orphan",
++    )
++    relations = relationship(
++        "MemoryRelation",
++        foreign_keys="MemoryRelation.from_memory_id",
++        back_populates="memory",
++        cascade="all, delete-orphan",
++    )
++
++
++class MemoryVersion(BaseModel, TimestampMixin):
++    """Immutable prior content for a memory (audit/correction trail)."""
++
++    __tablename__ = "memory_versions"
++
++    memory_id = Column(
++        Integer,
++        ForeignKey("memories.id", ondelete="CASCADE"),
++        nullable=False,
++        index=True,
++    )
++    previous_content = Column(Text, nullable=False)
++    corrected_content = Column(Text, nullable=False)
++    corrected_by_id = Column(
++        UUID(as_uuid=True),
++        ForeignKey("user.id", ondelete="SET NULL"),
++        nullable=True,
++    )
++
++    memory = relationship("Memory", back_populates="versions")
++    corrected_by = relationship("User", back_populates="memory_versions")
++
++
++class MemoryRelation(BaseModel, TimestampMixin):
++    """Links a memory to another memory, document, chat, or scraper run."""
++
++    __tablename__ = "memory_relations"
++
++    workspace_id = Column(
++        Integer,
++        ForeignKey("workspaces.id", ondelete="CASCADE"),
++        nullable=False,
++        index=True,
++    )
++    from_memory_id = Column(
++        Integer,
++        ForeignKey("memories.id", ondelete="CASCADE"),
++        nullable=False,
++        index=True,
++    )
++    to_memory_id = Column(Integer, nullable=True, index=True)
++    relation_type = Column(
++        SQLAlchemyEnum(
++            MemoryRelationType,
++            name="memory_relation_type",
++            create_type=False,
++            values_callable=lambda x: [e.value for e in x],
++        ),
++        nullable=False,
++    )
++    weight = Column(Float, nullable=False, default=1.0, server_default="1.0")
++
++    workspace = relationship("Workspace", back_populates="memory_relations")
++    memory = relationship(
++        "Memory",
++        foreign_keys=[from_memory_id],
++        back_populates="relations",
++    )
++
++
+ class SearchSourceConnector(BaseModel, TimestampMixin):
+     __tablename__ = "search_source_connectors"
+     __table_args__ = (
+@@ -2402,8 +2671,6 @@ if config.AUTH_TYPE == "GOOGLE":
+ 
+         last_login = Column(TIMESTAMP(timezone=True), nullable=True)
+ 
+-        memory_md = Column(Text, nullable=True, server_default="")
+-
+         # Refresh tokens for this user
+         refresh_tokens = relationship(
+             "RefreshToken",
+@@ -2415,6 +2682,22 @@ if config.AUTH_TYPE == "GOOGLE":
+             back_populates="user",
+             cascade="all, delete-orphan",
+         )
++        # Memory created by this user
++        memories = relationship(
++            "Memory",
++            back_populates="created_by",
++            passive_deletes=True,
++        )
++        memory_versions = relationship(
++            "MemoryVersion",
++            back_populates="corrected_by",
++            passive_deletes=True,
++        )
++        research_threads = relationship(
++            "ResearchThread",
++            back_populates="created_by",
++            passive_deletes=True,
++        )
+ 
+ else:
+ 
+@@ -2539,8 +2822,6 @@ else:
+ 
+         last_login = Column(TIMESTAMP(timezone=True), nullable=True)
+ 
+-        memory_md = Column(Text, nullable=True, server_default="")
+-
+         # Refresh tokens for this user
+         refresh_tokens = relationship(
+             "RefreshToken",
+@@ -2552,6 +2833,22 @@ else:
+             back_populates="user",
+             cascade="all, delete-orphan",
+         )
++        # Memory created by this user
++        memories = relationship(
++            "Memory",
++            back_populates="created_by",
++            passive_deletes=True,
++        )
++        memory_versions = relationship(
++            "MemoryVersion",
++            back_populates="corrected_by",
++            passive_deletes=True,
++        )
++        research_threads = relationship(
++            "ResearchThread",
++            back_populates="created_by",
++            passive_deletes=True,
++        )
+ 
+ 
+ class AgentActionLog(BaseModel):
+diff --git a/nowing_backend/app/schemas/__init__.py b/nowing_backend/app/schemas/__init__.py
+index dba401e73..3543e8d15 100644
+--- a/nowing_backend/app/schemas/__init__.py
++++ b/nowing_backend/app/schemas/__init__.py
+@@ -39,6 +39,16 @@ from .image_generation import (
+     ImageGenerationRead,
+ )
+ from .logs import LogBase, LogCreate, LogFilter, LogRead, LogUpdate
++from .memory import (
++    MemoryCreate,
++    MemoryRead,
++    MemoryReadLegacy,
++    MemorySearchHit,
++    MemorySearchRequest,
++    MemorySearchResponse,
++    MemoryUpdate,
++    MemoryVersionRead,
++)
+ from .model_connections import (
+     ConnectionCreate,
+     ConnectionRead,
+@@ -190,6 +200,15 @@ __all__ = [
+     "InviteUpdate",
+     # Auth schemas
+     "LlmSetupStatusRead",
++    # Memory schemas
++    "MemoryCreate",
++    "MemoryRead",
++    "MemoryReadLegacy",
++    "MemorySearchHit",
++    "MemorySearchRequest",
++    "MemorySearchResponse",
++    "MemoryUpdate",
++    "MemoryVersionRead",
+     # Log schemas
+     "LogBase",
+     "LogCreate",
+diff --git a/nowing_backend/app/schemas/memory.py b/nowing_backend/app/schemas/memory.py
+new file mode 100644
+index 000000000..327d0a2a7
+--- /dev/null
++++ b/nowing_backend/app/schemas/memory.py
+@@ -0,0 +1,110 @@
++"""Pydantic schemas for long-term memory resources."""
++
++from __future__ import annotations
++
++from datetime import datetime
++from typing import Any
++
++from pydantic import BaseModel, ConfigDict, Field, field_validator
++
++from app.db import MemorySourceType, MemoryType
++
++
++class MemoryVersionRead(BaseModel):
++    previous_content: str
++    corrected_content: str
++    created_at: datetime
++
++    model_config = ConfigDict(from_attributes=True)
++
++
++class MemoryRead(BaseModel):
++    id: int
++    workspace_id: int | None = None
++    created_by_id: Any | None = None
++    research_thread_id: int | None = None
++    type: str
++    content: str
++    source_type: str
++    source_id: int | None = None
++    tags: list[str] = Field(default_factory=list)
++    confidence: float = 1.0
++    created_at: datetime
++    updated_at: datetime
++    previous_versions: list[MemoryVersionRead] = Field(
++        default_factory=list,
++        alias="versions",
++        serialization_alias="previous_versions",
++    )
++
++    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
++
++
++class MemoryCreate(BaseModel):
++    content: str
++    type: str = "semantic"
++    source_type: str = "manual"
++    source_id: int | None = None
++    tags: list[str] = Field(default_factory=list)
++    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
++    research_thread_id: int | None = None
++
++    @field_validator("type", "source_type", mode="before")
++    @classmethod
++    def _validate_enum_strings(cls, value: Any, info) -> Any:
++        if not isinstance(value, str):
++            return value
++        enum_cls = MemoryType if info.field_name == "type" else MemorySourceType
++        try:
++            enum_cls(value)
++        except ValueError as exc:
++            raise ValueError(f"Invalid {info.field_name}: {value}") from exc
++        return value
++
++
++class MemoryUpdate(BaseModel):
++    corrected_content: str
++
++
++class MemorySearchRequest(BaseModel):
++    query: str
++    top_k: int = 5
++    type: str | None = None
++    tags: list[str] = Field(default_factory=list)
++    research_thread_id: int | None = None
++
++    @field_validator("type", mode="before")
++    @classmethod
++    def _validate_type(cls, value: Any) -> Any:
++        if value is None or not isinstance(value, str):
++            return value
++        try:
++            MemoryType(value)
++        except ValueError as exc:
++            raise ValueError(f"Invalid type: {value}") from exc
++        return value
++
++
++class MemorySearchHit(BaseModel):
++    id: int
++    content: str
++    type: str
++    tags: list[str] = Field(default_factory=list)
++    confidence: float = 1.0
++    source_type: str
++    source_id: int | None = None
++    score: float
++
++
++class MemorySearchResponse(BaseModel):
++    items: list[MemorySearchHit]
++
++
++class MemoryLimits(BaseModel):
++    soft: int
++    hard: int
++
++
++class MemoryReadLegacy(BaseModel):
++    memory_md: str
++    limits: MemoryLimits
+diff --git a/nowing_backend/app/schemas/workspace.py b/nowing_backend/app/schemas/workspace.py
+index 80d752a20..7b1e6dd54 100644
+--- a/nowing_backend/app/schemas/workspace.py
++++ b/nowing_backend/app/schemas/workspace.py
+@@ -26,6 +26,7 @@ class WorkspaceUpdate(BaseModel):
+     document_retention_days: int | None = None
+     auto_archive_enabled: bool | None = None
+     document_retention_action: Literal["archive", "delete"] | None = None
++    memory_auto_extract_enabled: bool | None = None
+ 
+ 
+ class WorkspaceApiAccessUpdate(BaseModel):
+@@ -39,10 +40,10 @@ class WorkspaceRead(WorkspaceBase, IDModel, TimestampModel):
+     citations_enabled: bool
+     api_access_enabled: bool = False
+     qna_custom_instructions: str | None = None
+-    shared_memory_md: str | None = None
+     document_retention_days: int | None = None
+     auto_archive_enabled: bool = False
+     document_retention_action: str = "archive"
++    memory_auto_extract_enabled: bool = True
+     is_owner: bool = False
+     # Populated only by create_workspace so the client can route straight to
+     # onboarding vs. new-chat on the first hop. Null everywhere else.
+diff --git a/nowing_backend/app/services/memory/extraction.py b/nowing_backend/app/services/memory/extraction.py
+new file mode 100644
+index 000000000..0ad527c8e
+--- /dev/null
++++ b/nowing_backend/app/services/memory/extraction.py
+@@ -0,0 +1,267 @@
++"""Extract durable memories from chat turns using the workspace chat model."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import logging
++from typing import Any
++
++from litellm.exceptions import (
++    APIConnectionError,
++    AuthenticationError,
++    BadRequestError,
++    ContextWindowExceededError,
++    InternalServerError,
++    RateLimitError,
++    ServiceUnavailableError,
++    Timeout as LiteLLMTimeout,
++)
++from pydantic import BaseModel, Field, ValidationError
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.config import config
++from app.db import (
++    Memory,
++    MemorySourceType,
++    MemoryType,
++    NewChatMessage,
++    NewChatMessageRole,
++    NewChatThread,
++    Workspace,
++)
++from app.services.llm_service import get_agent_llm
++from app.services.memory.repository import MemoryRepository
++from app.services.token_tracking_service import record_token_usage, scoped_turn
++from app.utils.content_utils import extract_text_content, strip_markdown_fences
++
++logger = logging.getLogger(__name__)
++
++
++_EXTRACTION_LLM_TIMEOUT_SECONDS = 30.0
++
++_EXTRACTION_SYSTEM_PROMPT = (
++    "You are a memory extraction assistant. Your job is to identify durable facts, "
++    "decisions, or preferences from the user message and assistant response below. "
++    "Ignore greetings, chitchat, and transient details. "
++    "Return ONLY a valid JSON array. Each element must be an object with these fields:\n"
++    "- content (string): a concise, standalone fact\n"
++    "- type (string): one of semantic, episodic, procedural, working\n"
++    "- tags (list of strings): relevant keywords\n"
++    "- confidence (number 0.0-1.0): how important and durable this fact is\n"
++    "If nothing is worth remembering, return an empty array: []"
++)
++
++
++class ExtractedFact(BaseModel):
++    """One durable fact produced by the extraction LLM."""
++
++    content: str
++    type: str = "semantic"
++    tags: list[str] = Field(default_factory=list)
++    confidence: float = Field(default=0.9, ge=0.0, le=1.0)
++
++
++class MemoryExtractionResult(BaseModel):
++    """Structured output from the extraction LLM."""
++
++    facts: list[ExtractedFact] = Field(default_factory=list)
++
++
++class MemoryExtractionService:
++    """Turn a single assistant turn into durable memory rows."""
++
++    def __init__(
++        self,
++        *,
++        session: AsyncSession,
++        workspace_id: int | None = None,
++        user_id: Any | None = None,
++    ) -> None:
++        self.session = session
++        self.workspace_id = workspace_id
++        self.user_id = user_id
++
++    @staticmethod
++    def _parse_llm_output(raw: str) -> list[ExtractedFact]:
++        """Strip markdown fences and parse the LLM JSON response."""
++        cleaned = strip_markdown_fences(raw).strip()
++        if not cleaned:
++            return []
++        # Handle both a top-level array and {"facts": [...]} wrappers.
++        try:
++            data = json.loads(cleaned)
++        except json.JSONDecodeError as exc:
++            logger.warning("Memory extraction LLM returned invalid JSON: %s", exc)
++            return []
++
++        if isinstance(data, list):
++            facts = data
++        elif isinstance(data, dict):
++            facts = data.get("facts", [])
++        else:
++            return []
++
++        valid: list[ExtractedFact] = []
++        for item in facts:
++            if not isinstance(item, dict):
++                continue
++            try:
++                valid.append(ExtractedFact.model_validate(item))
++            except ValidationError as exc:
++                logger.debug("Skipping invalid extracted fact: %s", exc)
++        return valid
++
++    async def extract_from_turn(
++        self,
++        thread_id: int,
++        turn_id: str | None,
++        assistant_message_id: int,
++    ) -> list[Memory]:
++        """Extract and persist memories for a single assistant turn."""
++        # Load the assistant message and its thread.
++        assistant_message = await self.session.get(NewChatMessage, assistant_message_id)
++        if assistant_message is None:
++            logger.warning("Assistant message %s not found; skipping extraction", assistant_message_id)
++            return []
++
++        thread = await self.session.get(NewChatThread, thread_id)
++        if thread is None:
++            logger.warning("Chat thread %s not found; skipping extraction", thread_id)
++            return []
++
++        # Resolve workspace and global auto-extract gate.
++        workspace = await self.session.get(Workspace, thread.workspace_id)
++        if workspace is None:
++            logger.error("Workspace %s not found for thread %s; skipping extraction", thread.workspace_id, thread_id)
++            return []
++
++        if not config.MEMORY_AUTO_EXTRACT_ENABLED or not workspace.memory_auto_extract_enabled:
++            logger.debug("Memory auto-extraction disabled for workspace %s", workspace.id)
++            return []
++
++        # Find the paired user message for this turn.
++        stmt = (
++            select(NewChatMessage)
++            .where(
++                NewChatMessage.thread_id == thread_id,
++                NewChatMessage.turn_id == turn_id,
++                NewChatMessage.role == NewChatMessageRole.USER,
++            )
++            .order_by(NewChatMessage.created_at)
++        )
++        result = await self.session.execute(stmt)
++        user_message = result.scalars().first()
++        if user_message is None:
++            logger.debug("No user message for turn %s; skipping extraction", turn_id)
++            return []
++
++        # Resolve the author to attribute memory and token usage.
++        created_by_id = user_message.author_id
++
++        llm = await get_agent_llm(self.session, workspace.id, disable_streaming=True)
++        if llm is None:
++            logger.warning("No agent LLM for workspace %s; skipping extraction", workspace.id)
++            return []
++
++        user_text = extract_text_content(user_message.content)
++        assistant_text = extract_text_content(assistant_message.content)
++
++        if not user_text.strip() and not assistant_text.strip():
++            logger.debug("User and assistant text are both empty; skipping extraction")
++            return []
++
++        prompt = (
++            f"{_EXTRACTION_SYSTEM_PROMPT}\n\n"
++            f"User message:\n{user_text}\n\n"
++            f"Assistant response:\n{assistant_text}"
++        )
++
++        repo = MemoryRepository(session=self.session)
++        created_memories: list[Memory] = []
++
++        async with scoped_turn() as acc:
++            try:
++                response = await asyncio.wait_for(
++                    llm.ainvoke(prompt),
++                    timeout=_EXTRACTION_LLM_TIMEOUT_SECONDS,
++                )
++                raw_output = response.content if hasattr(response, "content") else str(response)
++            except ContextWindowExceededError as exc:
++                logger.warning("Memory extraction prompt exceeded context window: %s", exc)
++                return []
++            except (AuthenticationError, BadRequestError) as exc:
++                logger.exception("Memory extraction failed due to auth/config error: %s", exc)
++                raise
++            except (
++                TimeoutError,
++                LiteLLMTimeout,
++                APIConnectionError,
++                RateLimitError,
++                ServiceUnavailableError,
++                InternalServerError,
++            ) as exc:
++                logger.warning("Memory extraction LLM transient error (will retry): %s", exc)
++                raise
++            except Exception as exc:
++                logger.exception("Memory extraction LLM call failed unexpectedly: %s", exc)
++                raise
++
++            facts = self._parse_llm_output(raw_output)
++            confidence_threshold = config.MEMORY_AUTO_EXTRACT_CONFIDENCE
++            max_items = config.MEMORY_AUTO_EXTRACT_MAX_ITEMS
++
++            for fact in facts[:max_items]:
++                if fact.confidence < confidence_threshold:
++                    continue
++                try:
++                    memory_type = MemoryType(fact.type)
++                except ValueError:
++                    logger.warning(
++                        "Invalid memory type '%s' from extraction LLM; falling back to semantic",
++                        fact.type,
++                    )
++                    memory_type = MemoryType.SEMANTIC
++
++                try:
++                    memory = await repo.create_memory(
++                        workspace_id=workspace.id,
++                        content=fact.content,
++                        type=memory_type,
++                        source_type=MemorySourceType.CHAT_MESSAGE,
++                        source_id=assistant_message_id,
++                        tags=fact.tags,
++                        confidence=fact.confidence,
++                        research_thread_id=thread.research_thread_id,
++                        created_by_id=created_by_id,
++                        update_on_duplicate=True,
++                    )
++                except Exception as exc:
++                    logger.warning(
++                        "Failed to persist extracted memory (embedding/service error): %s",
++                        exc,
++                    )
++                    continue
++                created_memories.append(memory)
++
++        # Record token usage for the extraction LLM call.
++        # ponytail: token_usage has a partial unique index on message_id, so
++        # reuse the assistant message_id would collide with the chat turn's
++        # own usage row. Track extraction cost against the thread instead.
++        attributed_user_id = created_by_id or workspace.user_id
++        if attributed_user_id is not None:
++            await record_token_usage(
++                self.session,
++                usage_type="memory_create",
++                workspace_id=workspace.id,
++                user_id=attributed_user_id,
++                thread_id=thread.id,
++                prompt_tokens=acc.total_prompt_tokens,
++                completion_tokens=acc.total_completion_tokens,
++                total_tokens=acc.grand_total,
++                cost_micros=acc.total_cost_micros,
++            )
++            await self.session.commit()
++
++        return created_memories
+diff --git a/nowing_backend/app/services/memory/repository.py b/nowing_backend/app/services/memory/repository.py
+new file mode 100644
+index 000000000..aa5fabe20
+--- /dev/null
++++ b/nowing_backend/app/services/memory/repository.py
+@@ -0,0 +1,283 @@
++"""Repository for long-term memory CRUD, search, and deduplication."""
++
++from __future__ import annotations
++
++import asyncio
++import logging
++from datetime import UTC, datetime
++from typing import Any
++from uuid import UUID
++
++import numpy as np
++from sqlalchemy import Float, select
++from sqlalchemy.ext.asyncio import AsyncSession
++from sqlalchemy.orm import selectinload
++
++from app.db import (
++    Memory,
++    MemoryRelation,
++    MemoryRelationType,
++    MemorySourceType,
++    MemoryType,
++    MemoryVersion,
++)
++from app.services.token_tracking_service import record_token_usage
++from app.utils.document_converters import embed_texts
++
++logger = logging.getLogger(__name__)
++
++_SIMILARITY_THRESHOLD = 0.97
++
++
++def _as_np(embedding: Any) -> np.ndarray:
++    return np.asarray(embedding, dtype=np.float32)
++
++
++class MemoryRepository:
++    """Data-access layer for unified memory."""
++
++    def __init__(self, session: AsyncSession) -> None:
++        self.session = session
++
++    async def _embed(
++        self,
++        content: str,
++        workspace_id: int | None,
++        user_id: UUID | None,
++    ) -> np.ndarray:
++        embeddings = await asyncio.to_thread(embed_texts, [content])
++        embedding = embeddings[0]
++
++        # Best-effort token accounting: estimate one token per ~4 chars.
++        # User memory has no workspace, so token usage is recorded only when a
++        # workspace context exists.
++        if user_id is not None and workspace_id is not None:
++            estimated_tokens = max(1, len(content) // 4)
++            await record_token_usage(
++                self.session,
++                usage_type="memory_embedding",
++                workspace_id=workspace_id,
++                user_id=user_id,
++                prompt_tokens=0,
++                completion_tokens=0,
++                total_tokens=estimated_tokens,
++                cost_micros=0,
++            )
++        return embedding
++
++    async def _find_near_duplicate(
++        self,
++        workspace_id: int | None,
++        content: str,
++        embedding: np.ndarray,
++        *,
++        content_match_required: bool = True,
++    ) -> Memory | None:
++        stmt = (
++            select(Memory)
++            .where(
++                Memory.workspace_id == workspace_id,
++                Memory.embedding.op("<=>", return_type=Float)(embedding) < 0.08,
++            )
++            .order_by(Memory.embedding.op("<=>", return_type=Float)(embedding))
++            .limit(1)
++        )
++        result = await self.session.execute(stmt)
++        existing = result.scalar_one_or_none()
++        if existing is None:
++            return None
++        if not content_match_required:
++            return existing
++        if existing.content.strip().lower() == content.strip().lower():
++            return existing
++        return None
++
++    async def _load_with_versions(self, memory: Memory) -> Memory:
++        result = await self.session.execute(
++            select(Memory)
++            .options(selectinload(Memory.versions))
++            .where(Memory.id == memory.id)
++        )
++        loaded = result.scalar_one_or_none()
++        return loaded if loaded is not None else memory
++
++    async def create_memory(
++        self,
++        *,
++        workspace_id: int | None,
++        content: str,
++        type: str | MemoryType = MemoryType.SEMANTIC,
++        source_type: str | MemorySourceType = MemorySourceType.MANUAL,
++        source_id: int | None = None,
++        tags: list[str] | None = None,
++        confidence: float = 1.0,
++        research_thread_id: int | None = None,
++        created_by_id: UUID | None = None,
++        embedding: np.ndarray | list[float] | None = None,
++        update_on_duplicate: bool = False,
++    ) -> Memory:
++        if isinstance(type, str):
++            type = MemoryType(type)
++        if isinstance(source_type, str):
++            source_type = MemorySourceType(source_type)
++
++        if embedding is None:
++            embedding = await self._embed(
++                content, workspace_id=workspace_id, user_id=created_by_id
++            )
++        else:
++            embedding = _as_np(embedding)
++
++        existing = await self._find_near_duplicate(
++            workspace_id,
++            content,
++            embedding,
++            content_match_required=not update_on_duplicate,
++        )
++        if existing is not None:
++            if update_on_duplicate:
++                return await self.update_memory(
++                    existing.id,
++                    corrected_content=content,
++                    corrected_by_id=created_by_id,
++                    source_type=source_type,
++                    source_id=source_id,
++                    tags=tags,
++                    confidence=confidence,
++                    research_thread_id=research_thread_id,
++                    created_by_id=created_by_id,
++                    embedding=embedding,
++                )
++            existing.content = content
++            existing.type = type
++            existing.source_type = source_type
++            existing.source_id = source_id
++            existing.tags = tags or []
++            existing.confidence = confidence
++            existing.research_thread_id = research_thread_id
++            if created_by_id is not None:
++                existing.created_by_id = created_by_id
++            existing.updated_at = datetime.now(UTC)
++            self.session.add(existing)
++            await self.session.commit()
++            self.session.expire(existing, ["versions"])
++            return await self._load_with_versions(existing)
++
++        memory = Memory(
++            workspace_id=workspace_id,
++            content=content,
++            embedding=embedding,
++            type=type,
++            source_type=source_type,
++            source_id=source_id,
++            tags=tags or [],
++            confidence=confidence,
++            research_thread_id=research_thread_id,
++            created_by_id=created_by_id,
++        )
++        self.session.add(memory)
++        await self.session.commit()
++        self.session.expire(memory, ["versions"])
++        return await self._load_with_versions(memory)
++
++    async def update_memory(
++        self,
++        memory_id: int,
++        *,
++        corrected_content: str,
++        corrected_by_id: UUID | None = None,
++        source_type: str | MemorySourceType | None = None,
++        source_id: int | None = None,
++        tags: list[str] | None = None,
++        confidence: float | None = None,
++        research_thread_id: int | None = None,
++        created_by_id: UUID | None = None,
++        embedding: np.ndarray | list[float] | None = None,
++    ) -> Memory:
++        result = await self.session.execute(
++            select(Memory).where(Memory.id == memory_id)
++        )
++        memory = result.scalar_one()
++
++        version = MemoryVersion(
++            memory_id=memory.id,
++            previous_content=memory.content,
++            corrected_content=corrected_content,
++            corrected_by_id=corrected_by_id,
++        )
++        self.session.add(version)
++
++        memory.content = corrected_content
++        memory.updated_at = datetime.now(UTC)
++
++        if source_type is not None:
++            if isinstance(source_type, str):
++                source_type = MemorySourceType(source_type)
++            memory.source_type = source_type
++        if source_id is not None:
++            memory.source_id = source_id
++        if tags is not None:
++            memory.tags = tags
++        if confidence is not None:
++            memory.confidence = confidence
++        if research_thread_id is not None:
++            memory.research_thread_id = research_thread_id
++        if created_by_id is not None:
++            memory.created_by_id = created_by_id
++
++        # Re-embed when content changes, unless an embedding is provided.
++        if embedding is not None:
++            memory.embedding = _as_np(embedding)
++        else:
++            new_embedding = await self._embed(
++                corrected_content,
++                workspace_id=memory.workspace_id,
++                user_id=corrected_by_id,
++            )
++            memory.embedding = new_embedding
++
++        self.session.add(memory)
++        await self.session.commit()
++        self.session.expire(memory, ["versions"])
++        return await self._load_with_versions(memory)
++
++    async def get_memory(self, memory_id: int) -> Memory | None:
++        result = await self.session.execute(
++            select(Memory)
++            .options(selectinload(Memory.versions))
++            .where(Memory.id == memory_id)
++        )
++        return result.scalar_one_or_none()
++
++    async def delete_memory(self, memory_id: int) -> bool:
++        result = await self.session.execute(
++            select(Memory).where(Memory.id == memory_id)
++        )
++        memory = result.scalar_one_or_none()
++        if memory is None:
++            return False
++        await self.session.delete(memory)
++        await self.session.commit()
++        return True
++
++    async def add_relation(
++        self,
++        *,
++        workspace_id: int,
++        from_memory_id: int,
++        to_memory_id: int | None,
++        relation_type: str | MemoryRelationType = MemoryRelationType.RELATED,
++        weight: float = 1.0,
++    ) -> MemoryRelation:
++        if isinstance(relation_type, str):
++            relation_type = MemoryRelationType(relation_type)
++        relation = MemoryRelation(
++            workspace_id=workspace_id,
++            from_memory_id=from_memory_id,
++            to_memory_id=to_memory_id,
++            relation_type=relation_type,
++            weight=weight,
++        )
++        self.session.add(relation)
++        await self.session.commit()
++        return relation
+diff --git a/nowing_backend/app/services/memory/search.py b/nowing_backend/app/services/memory/search.py
+new file mode 100644
+index 000000000..4189ae61d
+--- /dev/null
++++ b/nowing_backend/app/services/memory/search.py
+@@ -0,0 +1,103 @@
++"""Hybrid full-text + vector search for memory rows."""
++
++from __future__ import annotations
++
++from typing import Any
++
++import numpy as np
++from sqlalchemy import Float, func, select, text
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.db import Memory, MemoryType
++
++
++def _as_np(embedding: Any) -> np.ndarray:
++    return np.asarray(embedding, dtype=np.float32)
++
++
++class MemoryHybridSearch:
++    """RRF fusion of vector similarity and full-text search over Memory."""
++
++    def __init__(self, session: AsyncSession) -> None:
++        self.session = session
++
++    async def search(
++        self,
++        *,
++        workspace_id: int,
++        query: str,
++        query_embedding: list[float] | np.ndarray,
++        top_k: int = 5,
++        type: str | None = None,
++        tags: list[str] | None = None,
++        research_thread_id: int | None = None,
++    ) -> list[Memory]:
++        k = 60
++        n_results = top_k * 3
++
++        tsvector = func.to_tsvector("english", Memory.content)
++        tsquery = func.plainto_tsquery("english", query)
++
++        base_conditions = [Memory.workspace_id == workspace_id]
++        if type is not None:
++            base_conditions.append(Memory.type == MemoryType(type))
++        if research_thread_id is not None:
++            base_conditions.append(Memory.research_thread_id == research_thread_id)
++        if tags:
++            base_conditions.append(Memory.tags.op("&&")(tags))
++
++        embedding = _as_np(query_embedding)
++
++        semantic = (
++            select(
++                Memory.id,
++                func.rank()
++                .over(order_by=Memory.embedding.op("<=>", return_type=Float)(embedding))
++                .label("rank"),
++            )
++            .where(*base_conditions)
++            .order_by(Memory.embedding.op("<=>", return_type=Float)(embedding))
++            .limit(n_results)
++            .cte("semantic_memory")
++        )
++
++        keyword = (
++            select(
++                Memory.id,
++                func.rank()
++                .over(order_by=func.ts_rank_cd(tsvector, tsquery).desc())
++                .label("rank"),
++            )
++            .where(*base_conditions)
++            .where(tsvector.op("@@")(tsquery))
++            .order_by(func.ts_rank_cd(tsvector, tsquery).desc())
++            .limit(n_results)
++            .cte("keyword_memory")
++        )
++
++        final = (
++            select(
++                Memory,
++                (
++                    func.coalesce(1.0 / (k + semantic.c.rank), 0.0)
++                    + func.coalesce(1.0 / (k + keyword.c.rank), 0.0)
++                ).label("score"),
++            )
++            .select_from(
++                semantic.outerjoin(
++                    keyword,
++                    semantic.c.id == keyword.c.id,
++                    full=True,
++                )
++            )
++            .join(
++                Memory,
++                Memory.id == func.coalesce(semantic.c.id, keyword.c.id),
++            )
++            .order_by(text("score DESC"))
++            .limit(top_k)
++        )
++
++        result = await self.session.execute(final)
++        rows = result.all()
++        return [row[0] for row in rows]
+diff --git a/nowing_backend/app/services/memory/service.py b/nowing_backend/app/services/memory/service.py
+index b25522c10..07d7403af 100644
+--- a/nowing_backend/app/services/memory/service.py
++++ b/nowing_backend/app/services/memory/service.py
+@@ -1,4 +1,9 @@
+-"""Canonical read/write/reset/extract service for markdown memory."""
++"""Canonical read/write/reset/extract service for markdown memory.
++
++This module is the backward-compatible bridge. Under the hood it stores
++memory in the structured ``Memory`` table and renders to markdown for
++legacy clients.
++"""
+ 
+ from __future__ import annotations
+ 
+@@ -8,11 +13,14 @@ from enum import StrEnum
+ from typing import Any, Literal
+ from uuid import UUID
+ 
+-from sqlalchemy import select
++from sqlalchemy import delete, select
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+-from app.db import User, Workspace
++from app.db import Memory, MemorySourceType, MemoryType, User
+ from app.services.memory.document import parse_memory_document, render_memory_document
++from app.services.memory.parser import parse_memory_markdown_to_facts
++from app.services.memory.renderer import render_memory_markdown
++from app.services.memory.repository import MemoryRepository
+ from app.services.memory.rewrite import forced_rewrite
+ from app.services.memory.schemas import MemoryLimits
+ from app.services.memory.validation import (
+@@ -85,35 +93,13 @@ def _normalize_user_id(target_id: str | UUID) -> UUID:
+     return UUID(target_id) if isinstance(target_id, str) else target_id
+ 
+ 
+-async def _load_target(
+-    *,
+-    scope: MemoryScope | str,
+-    target_id: str | int | UUID,
+-    session: AsyncSession,
+-) -> User | Workspace | None:
+-    normalized = _normalize_scope(scope)
+-    if normalized is MemoryScope.USER:
+-        result = await session.execute(
+-            select(User).where(User.id == _normalize_user_id(target_id))  # type: ignore[arg-type]
+-        )
+-        return result.scalars().first()
++async def _load_user_display_name(
++    user_id: UUID, session: AsyncSession
++) -> str | None:
+     result = await session.execute(
+-        select(Workspace).where(Workspace.id == int(target_id))
++        select(User.display_name).where(User.id == user_id)
+     )
+-    return result.scalars().first()
+-
+-
+-def _get_memory(target: User | Workspace, scope: MemoryScope) -> str:
+-    if scope is MemoryScope.USER:
+-        return getattr(target, "memory_md", None) or ""
+-    return getattr(target, "shared_memory_md", None) or ""
+-
+-
+-def _set_memory(target: User | Workspace, scope: MemoryScope, content: str) -> None:
+-    if scope is MemoryScope.USER:
+-        target.memory_md = content
+-    else:
+-        target.shared_memory_md = content
++    return result.scalar_one_or_none()
+ 
+ 
+ async def read_memory(
+@@ -122,11 +108,24 @@ async def read_memory(
+     target_id: str | int | UUID,
+     session: AsyncSession,
+ ) -> str:
++    """Read memory markdown for a user or team."""
+     normalized = _normalize_scope(scope)
+-    target = await _load_target(scope=normalized, target_id=target_id, session=session)
+-    if target is None:
+-        return ""
+-    return _get_memory(target, normalized)
++    if normalized is MemoryScope.USER:
++        user_id = _normalize_user_id(target_id)
++        result = await session.execute(
++            select(Memory).where(
++                Memory.workspace_id.is_(None),
++                Memory.created_by_id == user_id,
++            )
++        )
++        memories = result.scalars().all()
++        return render_memory_markdown(list(memories), scope="user")
++
++    result = await session.execute(
++        select(Memory).where(Memory.workspace_id == int(target_id))
++    )
++    memories = result.scalars().all()
++    return render_memory_markdown(list(memories), scope="team")
+ 
+ 
+ async def save_memory(
+@@ -136,7 +135,9 @@ async def save_memory(
+     content: str,
+     session: AsyncSession,
+     llm: Any | None = None,
++    created_by_id: UUID | None = None,
+ ) -> SaveResult:
++    """Save markdown memory by parsing it into structured ``Memory`` rows."""
+     normalized = _normalize_scope(scope)
+     if not isinstance(content, str):
+         return SaveResult(
+@@ -144,21 +145,14 @@ async def save_memory(
+             message="Internal error: memory payload must be a string.",
+         )
+ 
+-    target = await _load_target(scope=normalized, target_id=target_id, session=session)
+-    if target is None:
+-        return SaveResult(
+-            status="error",
+-            message="User not found."
+-            if normalized is MemoryScope.USER
+-            else "Workspace not found.",
+-        )
+-
+-    old_memory = _get_memory(target, normalized)
+     next_content = strip_preamble_to_first_heading(content.strip())
+     notice: str | None = None
+     warnings: list[str] = []
+ 
+     if next_content.upper() in _NO_UPDATE_SENTINELS:
++        old_memory = await read_memory(
++            scope=normalized, target_id=target_id, session=session
++        )
+         return SaveResult(
+             status="no_op",
+             message="No memory update requested.",
+@@ -179,41 +173,71 @@ async def save_memory(
+             return SaveResult(
+                 status="error",
+                 message=validation["message"],
+-                memory_md=old_memory,
++                memory_md=await read_memory(
++                    scope=normalized, target_id=target_id, session=session
++                ),
+             )
+ 
+     scope_error, scope_warnings = validate_memory_scope(
+         next_content,
+         normalized.value,
+-        old_memory=old_memory,
+     )
+     warnings.extend(scope_warnings)
+     if scope_error:
+         return SaveResult(
+             status="error",
+             message=scope_error["message"],
+-            memory_md=old_memory,
++            memory_md=await read_memory(
++                scope=normalized, target_id=target_id, session=session
++            ),
+             warnings=warnings,
+         )
+ 
+-    next_content = render_memory_document(parse_memory_document(next_content))
++    # Parse and store each fact.
++    repo = MemoryRepository(session)
++    facts = parse_memory_markdown_to_facts(next_content)
+ 
+-    try:
+-        _set_memory(target, normalized, next_content)
+-        session.add(target)
+-        await session.commit()
+-    except Exception as e:
+-        logger.exception("Failed to update %s memory: %s", normalized.value, e)
+-        await session.rollback()
+-        return SaveResult(
+-            status="error",
+-            message=f"Failed to update {normalized.value} memory: {e}",
+-            memory_md=old_memory,
++    if normalized is MemoryScope.USER:
++        user_id = _normalize_user_id(target_id)
++        # Delete existing user-scoped personal memory facts before rewriting.
++        await session.execute(
++            delete(Memory).where(
++                Memory.workspace_id.is_(None),
++                Memory.created_by_id == user_id,
++            )
+         )
++        for fact in facts:
++            await repo.create_memory(
++                workspace_id=None,
++                content=fact.content,
++                type=fact.type,
++                source_type=fact.source_type,
++                tags=fact.tags,
++                created_by_id=user_id,
++            )
++    else:
++        workspace_id = int(target_id)
++        # Delete existing workspace team memory facts before rewriting.
++        await session.execute(
++            delete(Memory).where(Memory.workspace_id == workspace_id)
++        )
++        for fact in facts:
++            await repo.create_memory(
++                workspace_id=workspace_id,
++                content=fact.content,
++                type=fact.type,
++                source_type=fact.source_type,
++                tags=fact.tags,
++                created_by_id=created_by_id,
++            )
+ 
+-    diff_warnings = validate_diff(old_memory, next_content)
+-    format_warnings = validate_bullet_format(next_content)
+-    warning = soft_limit_warning(next_content)
++    rendered = render_memory_document(parse_memory_document(next_content))
++    diff_warnings = validate_diff(
++        await read_memory(scope=normalized, target_id=target_id, session=session),
++        rendered,
++    )
++    format_warnings = validate_bullet_format(rendered)
++    warning = soft_limit_warning(rendered)
+     if warning:
+         warnings.append(warning)
+ 
+@@ -224,7 +248,7 @@ async def save_memory(
+             if normalized is MemoryScope.USER
+             else "Team memory updated."
+         ),
+-        memory_md=next_content,
++        memory_md=rendered,
+         warnings=warnings,
+         diff_warnings=diff_warnings,
+         format_warnings=format_warnings,
+@@ -238,10 +262,24 @@ async def reset_memory(
+     target_id: str | int | UUID,
+     session: AsyncSession,
+ ) -> SaveResult:
+-    return await save_memory(
+-        scope=scope,
+-        target_id=target_id,
+-        content="",
+-        session=session,
+-        llm=None,
++    """Reset memory by deleting all structured rows for the scope."""
++    normalized = _normalize_scope(scope)
++    if normalized is MemoryScope.USER:
++        user_id = _normalize_user_id(target_id)
++        await session.execute(
++            delete(Memory).where(
++                Memory.workspace_id.is_(None),
++                Memory.created_by_id == user_id,
++            )
++        )
++    else:
++        workspace_id = int(target_id)
++        await session.execute(
++            delete(Memory).where(Memory.workspace_id == workspace_id)
++        )
++    await session.commit()
++    return SaveResult(
++        status="saved",
++        message="Memory reset." if normalized is MemoryScope.USER else "Team memory reset.",
++        memory_md="",
+     )

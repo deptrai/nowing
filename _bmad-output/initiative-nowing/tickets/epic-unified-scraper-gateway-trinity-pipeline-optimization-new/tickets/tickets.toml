@@ -1,0 +1,106 @@
+# Epic 40 — Unified Scraper Gateway & Trinity Pipeline Optimization `[new]`
+
+[[entry]]
+id = 1
+type = "story"
+title = "Medirus Gateway Client & Streamable-HTTP Cutover"
+description = '''
+The backend scraper subsystem to route all external scraping requests through `MedirusMcpClient` via Streamable-HTTP (`http://medirus:3001/mcp`) using `adapter_v2, để nowing delegates heavy scraping, anti-bot bypass, and proxy management entirely to Medirus with sub-4s fail-fast resilience.
+
+Acceptance criteria (v6):
+- Given: `NOWING_MEDIRUS_USE_V2=true` and an active Medirus daemon on port 3001, When: any subagent calls `task(scraper)` or a background ingest job runs, Then: `adapter_v2.py` dispatches the command via `MedirusMcpClient.call_tool("x_scrape", ...)` with payload `{platform, action, args, context}` per AD-2.
+- And: `MedirusMcpClient` implements an active Circuit Breaker: calls timeout after 4.0 seconds; 3 consecutive timeouts/5xx errors trip the breaker into `OPEN` state for 60 seconds.
+- And: when the circuit breaker is `OPEN`, requests fail-fast with a typed `PlatformError(XACT_4001, "scraper_temporarily_unavailable")` without holding worker threads.
+- And: for single queries, the client parses the synchronous preview envelope ($\le 30$ records) and returns a typed `PaginatedResponse` to the caller.
+- And: for bulk requests, Medirus emits thin events to Redis Stream `stream:social:raw_posts`, and `adapter_v2.py` returns immediately with `stream: true` and stream pointer metadata.
+'''
+verify = "`adapter_v2.py` dispatches the command via `MedirusMcpClient.call_tool(\"x_scrape\", ...)` with payload `{platform, action, args, context}` per AD-2"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "40-1-medirus-gateway-client-streamable-http-cutover"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Scraper Playground Thin Proxy & Workspace Billing Gate"
+description = '''
+The API Playground in Nowing Web (`/dashboard/[workspace_id]/playground`) to execute platform scrapes through Medirus via a backend thin proxy while preserving credit metering,, để i can test live data scraping and verify extracted contact/listing fields without running scraper engines locally in Nowing.
+
+Acceptance criteria (v6):
+- Given: an authenticated request to `POST /api/v1/scrapers/{platform}/{verb}` from Playground UI, When: the workspace has sufficient credit balance (e.g. 1.5 credits per lead check), Then: the endpoint soft-locks credits via `wallet_credit.check_balance`.
+- And: the backend forwards the scrape parameters directly to `MedirusMcpClient.call_tool("x_scrape", ...)` without executing any local browser or crawler logic.
+- And: upon receiving a successful preview response from Medirus, the endpoint debits the wallet, records a `BillingEvent`, and formats the output into the Playground JSON preview.
+- And: if Medirus returns an anti-bot or session failure, credits are released/refunded immediately, and a structured error envelope is returned to the UI.
+- And: the navigation, platform icons, and verb list in `nowing_web/lib/playground/catalog.ts` remain 100% functional with zero UI regressions.
+'''
+verify = "the endpoint soft-locks credits via `wallet_credit.check_balance`"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "40-2-scraper-playground-thin-proxy-workspace-billing-ga"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Decommission 22 Internal Platform Crawlers & Docker Image Slimming"
+description = '''
+To remove crawler execution code, headless browser scripts, and web-driver dependencies from `app/proprietary/platforms/` while preserving data schemas,, để nowing eliminates dual-maintenance overhead and reduces Docker image size by $\ge 400\text{MB}$.
+
+Acceptance criteria (v6):
+- Given: the 22 legacy platform directories in `app/proprietary/platforms/` (batdongsan, chotot, topcv, itviec, etc.), When: decommissioned, Then: all raw crawling scripts, browser automations (`fetch.py`, `crawler.py`, `client.py`), and anti-bot bypass routines are deleted.
+- And: all schema definitions, Pydantic models, and normalization parsers (`schemas.py`, `models.py`, `parsers.py`) are strictly preserved and tested for data serialization compatibility.
+- And: unused crawling dependencies (`playwright`, `selenium`, `lxml` extra binaries) are pruned from `pyproject.toml` and Docker build layers.
+- And: the production Docker image size of `nowing_backend` is measured and verified to be at least 400MB smaller than the baseline.
+- And: existing unit and integration tests for lead normalization and phone extraction continue to pass 100%.
+'''
+verify = "all raw crawling scripts, browser automations (`fetch.py`, `crawler.py`, `client.py`), and anti-bot bypass routines are deleted"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "40-3-decommission-22-internal-platform-crawlers-docker"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Jev Stream Dedup & PII Guardrail Pipeline"
+description = '''
+`social_stream_worker, để scraped listings and posts are automatically deduplicated and sanitized from sensitive PII before persistence.
+
+Acceptance criteria (v6):
+- Given: incoming batch events read via `XREADGROUP` from `stream:social:raw_posts`, When: candidate leads are extracted, Then: `social_stream_worker` evaluates entity pairs using `DecisionService.decide(entity_match)` (Story 39.3).
+- And: listings with Jev match score $\ge 1.5$ are automatically merged into the canonical entity; scores between $0.5$ and $1.5$ are marked `needs_curation=true`; scores $< 0.5$ are stored as distinct entities.
+- And: candidate text is passed through `DecisionService.decide(content_filter)` (Story 39.4): prompt injections and sensitive personal identification (CMND/CCCD numbers) are redacted or discarded per AD-J4.
+- And: the consumer acknowledges processed messages via `XACK` only after successful database commit, ensuring zero data loss.
+- And: decision latency and token usage are logged to `TokenUsage` metrics per AD-J7.
+'''
+verify = "`social_stream_worker` evaluates entity pairs using `DecisionService.decide(entity_match)` (Story 39.3)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "40-4-jev-stream-dedup-pii-guardrail-pipeline"
+
+[[entry]]
+id = 5
+type = "story"
+title = "ChainLens S2S Circuit Breaker & Timeout Hardening"
+description = '''
+Strict 5, để private knowledge base searches and deep web research never trigger distributed deadlocks or cascade failures.
+
+Acceptance criteria (v6):
+- Given: an outbound deep research query to ChainLens `POST /api/v1/search`, When: the SSE stream takes longer than 900 seconds or fails to establish connection within 10 seconds, Then: Nowing gracefully falls back to workspace local knowledge search per AD-101.
+- And: for incoming private data requests from ChainLens to `POST /v1/private-data/search` (`chainlens_internal.py`), Nowing enforces a hard execution deadline of 5.0 seconds.
+- And: if Nowing private search times out or errors, ChainLens fails-fast, logs the degraded state, and continues its public web synthesis without hanging the user's research session.
+- And: service-to-service authentication via `ChainLensServiceAuth` rejects unauthenticated or expired tokens with HTTP 401 without entering database query logic.
+'''
+verify = "Nowing gracefully falls back to workspace local knowledge search per AD-101"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "40-5-chainlens-s2s-circuit-breaker-timeout-hardening"
+

@@ -82,7 +82,6 @@ export function ApiKeyContent() {
 			<div className="flex items-center justify-between gap-3">
 				<div>
 					<h3 className="text-sm font-semibold tracking-tight">{t("apikey_title")}</h3>
-					<p className="text-xs text-muted-foreground">{t("apikey_expired_note")}</p>
 				</div>
 				<Button size="sm" onClick={() => setCreateOpen(true)}>
 					{t("apikey_create")}

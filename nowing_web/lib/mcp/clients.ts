@@ -122,7 +122,7 @@ export const MCP_CLIENTS: McpClient[] = [
 			language: "toml",
 			steps: [
 				"mcp.step_codex_toml",
-				"Restart Codex; `codex mcp list` should show nowing.",
+				"mcp.step_codex_restart",
 			],
 			build: ({ remoteUrl, apiKey }) =>
 				[
@@ -140,7 +140,7 @@ export const MCP_CLIENTS: McpClient[] = [
 			language: "toml",
 			steps: [
 				"mcp.step_codex_add",
-				"Restart Codex; `codex mcp list` should show nowing.",
+				"mcp.step_codex_restart",
 			],
 			build: ({ baseUrl, apiKey, serverDir }) =>
 				[
@@ -228,8 +228,8 @@ export const MCP_CLIENTS: McpClient[] = [
 			configFile: "claude_desktop_config.json",
 			language: "json",
 			steps: [
-				"Claude Desktop can't take a remote URL directly, so this uses the mcp-remote bridge (needs Node 18+).",
-				"Open Settings → Developer → Edit Config, add this, and restart Claude Desktop.",
+				"mcp.step_claude_desktop_bridge",
+				"mcp.step_claude_desktop_settings",
 			],
 			build: ({ remoteUrl, apiKey }) =>
 				json({
@@ -245,8 +245,8 @@ export const MCP_CLIENTS: McpClient[] = [
 			configFile: "claude_desktop_config.json",
 			language: "json",
 			steps: [
-				"Open Settings → Developer → Edit Config to reach claude_desktop_config.json and add this.",
-				"Restart Claude Desktop; nowing appears under the tools icon.",
+				"mcp.step_claude_desktop_settings_file",
+				"mcp.step_claude_desktop_restart",
 			],
 			build: stdioMcpServers,
 		},
@@ -259,7 +259,7 @@ export const MCP_CLIENTS: McpClient[] = [
 			language: "json",
 			steps: [
 				"mcp.step_vscode_json",
-				"VS Code requires an explicit `type` field — `http` for the hosted server.",
+				"mcp.step_vscode_type",
 			],
 			build: ({ remoteUrl, apiKey }) =>
 				json({
@@ -277,7 +277,7 @@ export const MCP_CLIENTS: McpClient[] = [
 			language: "json",
 			steps: [
 				"mcp.step_vscode_json",
-				"Open Copilot Chat in agent mode and click the tools icon to confirm nowing is loaded.",
+				"mcp.step_vscode_copilot",
 			],
 			build: ({ baseUrl, apiKey, serverDir }) =>
 				json({
@@ -300,7 +300,7 @@ export const MCP_CLIENTS: McpClient[] = [
 			language: "json",
 			steps: [
 				"mcp.step_windsurf_json",
-				"Windsurf uses `serverUrl` (not `url`) for remote servers; press refresh in the MCP panel.",
+				"mcp.step_windsurf_serverurl",
 			],
 			build: remoteMcpServers("serverUrl"),
 		},
@@ -322,7 +322,7 @@ export const MCP_CLIENTS: McpClient[] = [
 			language: "json",
 			steps: [
 				"mcp.step_gemini_json",
-				"Gemini CLI uses `httpUrl` for streamable-HTTP servers; run /mcp to confirm nowing.",
+				"mcp.step_gemini_httpurl",
 			],
 			build: remoteMcpServers("httpUrl"),
 		},
@@ -331,7 +331,7 @@ export const MCP_CLIENTS: McpClient[] = [
 			language: "json",
 			steps: [
 				"mcp.step_gemini_json",
-				"Run /mcp inside Gemini CLI to confirm the nowing server and its tools.",
+				"mcp.step_gemini_mcp",
 			],
 			build: stdioMcpServers,
 		},

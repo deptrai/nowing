@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 import type { Sequence } from "@/contracts/types/sequence.types";
 import { sequenceApiService } from "@/lib/apis/sequence-api.service";
 
@@ -15,15 +16,18 @@ export default function CampaignsListPage() {
 
 	const [sequences, setSequences] = useState<Sequence[]>([]);
 	const [loading, setLoading] = useState(true);
+	const [loadError, setLoadError] = useState(false);
 
 	const fetchSequences = useCallback(async () => {
 		if (Number.isNaN(workspaceId)) return;
 		setLoading(true);
+		setLoadError(false);
 		try {
 			const data = await sequenceApiService.listSequences(workspaceId);
 			setSequences(data);
 		} catch (err) {
 			console.error("Failed to load sequences:", err);
+			setLoadError(true);
 		} finally {
 			setLoading(false);
 		}
@@ -44,6 +48,7 @@ export default function CampaignsListPage() {
 			await fetchSequences();
 		} catch (err) {
 			console.error("Failed to toggle sequence status:", err);
+			toast.error("Không thể thay đổi trạng thái chiến dịch. Vui lòng thử lại.");
 		}
 	};
 
@@ -88,6 +93,18 @@ export default function CampaignsListPage() {
 			{loading ? (
 				<div className="p-12 text-center text-muted-foreground text-sm">
 					Đang tải danh sách chiến dịch...
+				</div>
+			) : loadError ? (
+				<div className="border border-destructive/30 bg-destructive/5 text-destructive rounded-xl p-6 text-center text-sm space-y-2">
+					<p>Không thể tải danh sách chiến dịch. Kiểm tra kết nối rồi thử lại.</p>
+					<button
+						type="button"
+						onClick={fetchSequences}
+						className="inline-flex items-center gap-2 px-3 py-1.5 border border-destructive/40 rounded-lg hover:bg-destructive/10 transition-colors"
+					>
+						<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+						Thử lại
+					</button>
 				</div>
 			) : sequences.length === 0 ? (
 				<div className="bg-card border rounded-xl p-12 text-center space-y-4">

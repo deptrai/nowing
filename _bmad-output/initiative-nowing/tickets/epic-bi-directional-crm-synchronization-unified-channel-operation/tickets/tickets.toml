@@ -1,0 +1,53 @@
+# Epic 34 — Bi-Directional CRM Synchronization & Unified Channel Operations
+
+[[entry]]
+id = 1
+type = "story"
+title = "Bi-Directional Deal Stage & Activity Synchronization for HubSpot/Salesforce"
+description = '''
+Leads discovered in Nowing to sync bi-directionally with HubSpot and Salesforce deal pipelines,, để stage updates in the external CRM reflect back into Nowing and vice versa.
+
+Acceptance criteria (v6):
+- Given: a deal stage change in HubSpot/Salesforce, When: webhook arrives, Then: Nowing updates the corresponding `Lead.status` and logs an activity timeline entry.
+'''
+verify = "Nowing updates the corresponding `Lead.status` and logs an activity timeline entry"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "34-1-bi-directional-deal-stage-activity-synchronization"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Web Admin Management Endpoints for Telegram Userbots & Monitored Channels"
+description = '''
+A web management console for Telegram userbot sessions, channel lists, and ingest filters,, để i do not need terminal CLI commands to manage Telegram monitored channels.
+
+Acceptance criteria (v6):
+- Given: the user navigates to `/dashboard/[workspace_id]/channels/telegram`, When: requesting channel status, Then: the frontend loads all active userbot sessions and allows toggling channel monitoring.
+'''
+verify = "the frontend loads all active userbot sessions and allows toggling channel monitoring"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "34-2-web-admin-management-endpoints-for-telegram-userbo"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Dedicated CRM Deal Pipeline & Customer Activity Timeline UI Tabs"
+description = '''
+Dedicated CRM Pipeline and Activity Timeline tabs in the web workspace,, để i can manage sales pipelines directly within Nowing.
+
+Acceptance criteria (v6):
+- Given: the workspace has CRM enabled, When: navigating to the CRM section, Then: a Kanban deal board and unified chronological interaction timeline are rendered.
+'''
+verify = "a Kanban deal board and unified chronological interaction timeline are rendered"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "34-3-dedicated-crm-deal-pipeline-customer-activity-time"
+

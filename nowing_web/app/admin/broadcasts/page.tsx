@@ -295,6 +295,7 @@ export default function AdminBroadcastsPage() {
 													onClick={() => openEditModal(b)}
 													className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
 													title={t("broadcasts_edit")}
+													aria-label={t("broadcasts_edit")}
 												>
 													<Edit2 className="h-4 w-4" />
 												</button>
@@ -303,6 +304,7 @@ export default function AdminBroadcastsPage() {
 													onClick={() => handleDelete(b.id)}
 													className="rounded p-1.5 text-rose-500 hover:bg-rose-500/10"
 													title={t("broadcasts_delete")}
+													aria-label={t("broadcasts_delete")}
 												>
 													<Trash2 className="h-4 w-4" />
 												</button>

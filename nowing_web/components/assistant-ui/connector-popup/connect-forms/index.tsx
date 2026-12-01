@@ -57,6 +57,10 @@ const formMap: Record<string, () => Promise<{ default: FC<ConnectFormProps> }>> 
 		import("./components/mcp-connect-form").then((m) => ({ default: m.MCPConnectForm })),
 	OBSIDIAN_CONNECTOR: () =>
 		import("./components/obsidian-connect-form").then((m) => ({ default: m.ObsidianConnectForm })),
+	RSS_FEED: () =>
+		import("./components/rss-feed-connect-form").then((m) => ({ default: m.RssFeedConnectForm })),
+	SEARXNG_API: () =>
+		import("./components/searxng-connect-form").then((m) => ({ default: m.SearxngConnectForm })),
 };
 
 const componentCache = new Map<string, ConnectFormComponent>();

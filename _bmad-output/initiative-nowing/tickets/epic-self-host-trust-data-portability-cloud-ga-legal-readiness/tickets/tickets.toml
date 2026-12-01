@@ -1,0 +1,152 @@
+# Epic 28 — Self-Host Trust, Data Portability & Cloud GA Legal Readiness
+
+[[entry]]
+id = 1
+type = "story"
+title = "Workspace Memory & Research Data Export"
+description = '''
+To export all workspace memory, research threads, and citations in JSON or CSV on top of OKF,, để i can back up, migrate, or leave the platform without lock-in.
+
+Acceptance criteria (v6):
+Given: a workspace with memories, research threads, and citations, When: an owner requests a portable export, Then: the backend produces a ZIP containing JSON/CSV files plus the canonical OKF bundle, and the export is scoped strictly to that workspace.
+
+Given: a workspace with no memories or documents, When: an export is requested, Then: it returns an empty but valid bundle with `item_count=0` instead of a 500 error.
+
+Given: the export contains memory with `source_run_id` or `source_uuid`, When: the CSV is opened, Then: provenance fields are preserved as stable identifiers so citations can be re-linked after import.
+
+Given: a large workspace with >10,000 memories, When: the export runs, Then: it streams in batches, enforces a file size limit per part, and does not OOM the worker.
+
+Given: a memory has a corrupted embedding or missing `content`, When: the export reaches that row, Then: it logs a `export_row_skipped` warning and continues, producing a valid bundle.
+
+And: the export redacts API keys, OAuth tokens, and embeddings if the user selects a human-readable format (CSV/JSON without vectors).
+
+_FR-95 · AR-11 · RS-8 · INV-28.4 · AD-28.2._
+'''
+verify = "the backend produces a ZIP containing JSON/CSV files plus the canonical OKF bundle, and the export is scoped strictly to that workspace"
+covers = ["R151", "R166"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "28-1-workspace-memory-research-data-export"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Encryption-at-Rest for Cloud Memory"
+description = '''
+Memory content, PII source input, and metadata encrypted at rest with a managed or customer-managed key,, để my long-term research data is protected if the underlying storage is compromised.
+
+Acceptance criteria (v6):
+Given: cloud deployment with `NOWING_ENCRYPTION_KEY_PROVIDER=managed|byok`, When: a memory row is inserted or updated, Then: `content`, sensitive `source_input`, `MemoryVersion.content`, and `MemoryRelation` soft-delete metadata are encrypted before being written to disk, not just protected by TLS.
+
+Given: `embedding` encryption is not enabled (v1), When: a vector search runs, Then: it uses the existing HNSW index on plaintext `embedding` with no additional latency, satisfying the performance gate.
+
+Given: the same cloud deployment, When: a memory is read, Then: the backend decrypts it transparently and returns plaintext to authorized callers; unauthorized tenants never see plaintext or raw ciphertext.
+
+Given: a feature flag `MEMORY_ENCRYPTION_V1` is OFF, When: a memory is written, Then: it is written as before, allowing staged rollout and rollback.
+
+Given: a BYOK key is rotated, When: the rotation job runs, Then: old ciphertext is re-encrypted with the new key without downtime, without exposing plaintext in logs, and row-level `key_id` metadata is updated.
+
+Given: a self-host deployment with `NOWING_ENCRYPTION_KEY_PROVIDER=none` (default), When: memory is written, Then: it remains plaintext unless the admin explicitly configures a local key, preserving OSS simplicity.
+
+And: encryption metadata (`key_id`, `algorithm`, `iv`) is stored per row so a single compromised key does not force a full database restore.
+
+_FR-96 · AR-12 · RS-12 · NFR-2 · INV-28.1 · AD-28.1._
+'''
+verify = "`content`, sensitive `source_input`, `MemoryVersion.content`, and `MemoryRelation` soft-delete metadata are encrypted before being written to disk, not just protected by TLS"
+covers = ["R80", "R152", "R170"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "28-2-encryption-at-rest-for-cloud-memory"
+
+[[entry]]
+id = 3
+type = "story"
+title = "ToS / Legal Review & Retention Policy for Long-Term Scrape Data"
+description = '''
+Nowing to have a documented ToS/legal review and a retention / right-to-delete policy for data kept in long-term memory,, để the cloud GA is legally safe and users can remove infringing or outdated content.
+
+Acceptance criteria (v6):
+Given: a list of scrape sources used by Nowing (Reddit, YouTube, TikTok, Amazon, Google Maps, etc.), When: legal review is performed, Then: a `_bmad-output/planning-artifacts/legal/tos-review-2026-08-21.md` document records: (a) which sources permit long-term storage, (b) which require attribution, (c) which prohibit reproduction, (d) recommended retention windows per source type, and (e) a **source risk tier** (low/medium/high) for cloud enablement decisions.
+
+Given: a high-risk source (e.g. TikTok with restrictive ToS), When: cloud workspace owner browses settings, Then: that source is disabled by default with an explicit legal warning and does not appear in auto-extract unless owner opts in.
+
+Given: the ToS review is approved, When: an admin initiates a bulk deletion by `source_type` + `source_id`, Then: the system runs a dry-run that lists affected `Memory` rows and total bytes, and only purges after explicit confirmation, with all actions logged to `audit_events`.
+
+Given: a workspace owner requests right-to-delete for a specific memory, When: the erasure is confirmed, Then: the memory, its versions, its relations, and its embedding are purged within the SLA, and an audit log entry is written to `audit_events`.
+
+Given: a bulk deletion of >100,000 memories, When: the job runs, Then: it is chunked into batches with progress reporting and can be cancelled without corrupting the index.
+
+Given: self-host vs cloud deployment, When: the policy is published, Then: it clearly states that self-host users retain responsibility for source compliance, while cloud Nowing acts as a processor with documented retention windows.
+
+And: the policy is linked from the public docs, signup flow, and workspace settings before cloud GA.
+
+_FR-97 · AR-13 · RS-11 · INV-28.2 · AD-28.3. Legal review approved 2026-08-21; see `legal/tos-review-2026-08-21.md`._
+'''
+verify = "a `_bmad-output/planning-artifacts/legal/tos-review-2026-08-21.md` document records: (a) which sources permit long-term storage, (b) which require attribution, (c) which prohibit reproduction, (d) recommended retention windows per source type, and (e) a **source risk tier** (low/medium/high) for clo"
+covers = ["R153", "R169"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "28-3-tos-legal-review-retention-policy-for-long-term-sc"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Self-Host OSS Onboarding in Under 10 Minutes"
+description = '''
+To self-host the open-core with `docker compose` and have a working workspace with local or remote LLM/embedding in under 10 minutes,, để i can trust the product and try it without a cloud account.
+
+Acceptance criteria (v6):
+Given: a fresh Linux, macOS, or Windows WSL2 machine with Docker installed, When: the user runs `curl -fsSL .../install.sh | bash`, Then: within 10 minutes Postgres, Redis, backend, frontend, and MCP server are healthy and the web UI is reachable at `http://localhost:3000`.
+
+Given: a host with existing Postgres/Redis on default ports, When: the install script detects the conflict, Then: it prompts for alternative ports and updates `.env` + `docker-compose` accordingly.
+
+Given: the install script runs, When: the user has no OpenAI/Anthropic key, Then: the script detects and offers a local embedding/LLM option (e.g. Ollama with `nomic-embed-text` + `llama3.1`) and sets `LOCAL_MODEL=true` so core memory features work offline.
+
+Given: a first-time user opens the web UI, When: they create an account and ask the agent to remember a fact, Then: `nowing_remember` writes to `Memory`, `nowing_recall` returns it, and the aha moment happens without cloud dependency.
+
+Given: the install environment has no internet, When: the user pre-pulls the Ollama model image, Then: the offline path still completes within 10 minutes after `install.sh` is available locally.
+
+Given: the user later wants cloud deep-research, When: they add `NOWING_CLOUD_API_URL` + `NOWING_SELF_HOST_API_KEY`, Then: self-host routes research through Nowing Cloud metered API and does not need an engine key.
+
+And: the README quick-start is rewritten to match the new install script and local-model path, and a CI smoke test runs the install on a fresh Ubuntu VM nightly.
+
+_FR-98 · AR-14 · RS-13 · INV-28.3 · AD-28.4._
+'''
+verify = "within 10 minutes Postgres, Redis, backend, frontend, and MCP server are healthy and the web UI is reachable at `http://localhost:3000`"
+covers = ["R154", "R171"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "28-4-self-host-oss-onboarding-in-under-10-minutes"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Workspace Memory Storage Cap & Retention Lifecycle"
+description = '''
+My workspace to enforce a memory count/storage cap and apply a retention lifecycle to old memories,, để my workspace cannot grow unbounded, my costs are predictable, and I stay compliant with scraped-source ToS.
+
+Acceptance criteria (v6):
+Given: a workspace is at or over its `max_memory_count` or `max_memory_bytes` limit, When: any code path calls `MemoryRepository.create_memory`, Then: the request is rejected with `403 limit_exceeded` before a new row is inserted.
+
+Given: a memory write matches an existing near-duplicate, When: `MemoryRepository.create_memory` updates the existing row, Then: the limit check does not reject the write because the count does not increase.
+
+Given: a workspace with no memory limit or a self-hosted deployment, When: a memory is created, Then: the write succeeds without a limit check.
+
+Given: the workspace owner configures `memory_retention_days`, `memory_auto_archive_enabled`, and `memory_retention_action` in settings, When: the daily retention task runs, Then: it archives (`Memory.archived_at = now()`) or hard-deletes old memories accordingly and excludes archived rows from all recall/search.
+
+And: `DELETE /workspaces/{id}/memories/{id}` hard-deletes a specific memory with audit; bulk deletion of >100,000 memories is chunked into 1,000-row batches with dry-run, progress reporting, and cancel-ability, with all actions logged to `audit_events`.
+
+_Full implementation spec in `_bmad-output/implementation-artifacts/stories/28-5-workspace-memory-storage-cap-and-retention.md`._
+_FR-97 (retention/right-to-delete) · NFR-1b/1c/1d (memory bound) · AD-18 · AR-13 · RS-11 · INV-28.2 · AD-DEFER-4 · AD-28.3._
+'''
+verify = "the request is rejected with `403 limit_exceeded` before a new row is inserted"
+covers = ["R118", "R119", "R120", "R153", "R169"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "28-5-workspace-memory-storage-cap-retention-lifecycle"
+

@@ -1,0 +1,53 @@
+# Epic 33 — Enterprise Cryptographic PII Vault & Global Right-to-be-Forgotten
+
+[[entry]]
+id = 1
+type = "story"
+title = "Automated Zero-Downtime SECRET_KEY Rotation with Dual-Key Fallback"
+description = '''
+To rotate the PII vault's `SECRET_KEY` without downtime,, để compromised or aging encryption keys can be updated seamlessly.
+
+Acceptance criteria (v6):
+- Given: a new primary encryption key, When: reading existing `VerifiedContact` records, Then: the vault falls back to the secondary key to decrypt and re-encrypts using the new primary key.
+'''
+verify = "the vault falls back to the secondary key to decrypt and re-encrypts using the new primary key"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "33-1-automated-zero-downtime-secret-key-rotation-with-d"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Superadmin Cross-Workspace Global Right-to-be-Forgotten (DNC) Purge Engine"
+description = '''
+A unified API to purge an individual's phone/email across all workspaces simultaneously,, để decree 13 and GDPR deletion requests are fully honored enterprise-wide.
+
+Acceptance criteria (v6):
+- Given: a verified opt-out request, When: executed by Superadmin, Then: all `VerifiedContact`, `Lead`, and `SocialPost` records containing the phone/email hash across all workspaces are purged and refunded.
+'''
+verify = "all `VerifiedContact`, `Lead`, and `SocialPost` records containing the phone/email hash across all workspaces are purged and refunded"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "33-2-superadmin-cross-workspace-global-right-to-be-forg"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Two-Phase Transactional Credit Locking for Phone Waterfall Provider"
+description = '''
+Credit reservation and deduction for phone waterfall resolution executed in a strict two-phase commit,, để failed provider invocations or network interruptions never leak credits.
+
+Acceptance criteria (v6):
+- Given: a phone waterfall lookup, When: provider resolution fails, Then: the locked balance is released atomically without calling Celery refund tasks.
+'''
+verify = "the locked balance is released atomically without calling Celery refund tasks"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "33-3-two-phase-transactional-credit-locking-for-phone-w"
+

@@ -1,0 +1,210 @@
+# Epic 6 — Automations
+
+[[entry]]
+id = 4
+type = "story"
+title = "Direct Write-Back Actions"
+description = '''
+Automation ghi trực tiếp Notion/Slack/Linear/Jira như action type,, để workflow không phải đi vòng qua `agent_task`.
+
+Acceptance criteria (v6):
+Given: automation definition, When: thêm action type write-back (Notion/Slack/Linear/Jira), Then: chạy được với retry + audit + **compensating action / best-effort undo** (KHÔNG phải true rollback — không un-send Slack được; nêu rõ giới hạn).
+And: quyết định kiến trúc OQ-5 (action type riêng vs agent_task tool) được ghi lại.
+Given: API Notion/Slack/Linear/Jira trả về 401/403/429 hoặc OAuth token đã expired, When: write-back action chạy, Then: nó fail với `provider_error` typed, trigger `on_failure`, và không retry vô hạn.
+_FR-18 · OQ-5 · AD-DEFER-2. Lưu ý: agent_task đã cho phép write-back → đây là nâng cấp, không chặn beachhead._
+'''
+verify = "chạy được với retry + audit + **compensating action / best-effort undo** (KHÔNG phải true rollback — không un-send Slack được; nêu rõ giới hạn)"
+covers = ["R54"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-4-direct-write-back-actions"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Memory-Driven Automations"
+description = '''
+Automation trigger khi memory đổi / tiếp tục research thread theo lịch,, để workflow nghiên cứu chạy liên tục không cần prompt tay.
+
+Acceptance criteria (v6):
+Given: automation có trigger `memory_change` hoặc schedule, When: memory mới match query/tags **OR** cron đến hạn, Then: `AutomationRun` chạy với `research_thread_id` + memory context; action `continue_research`/`agent_task` write-back kết quả.
+Given: trigger `memory_change` query trả về empty hoặc `AutomationRun` vượt timeout, When: automation thực thi, Then: nó log `trigger_empty`/`timeout` và không enqueue run mới.
+_FR-35 · AD-DEFER-6._
+'''
+verify = "`AutomationRun` chạy với `research_thread_id` + memory context; action `continue_research`/`agent_task` write-back kết quả"
+covers = ["R57"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-5-memory-driven-automations"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Playbook Reuse"
+description = '''
+Lưu một nghiệp vụ thành playbook tái dùng và chạy lại bằng cách điền biến,, để tôi không phải mô tả lại toàn bộ yêu cầu nghiệp vụ mỗi lần.
+
+Acceptance criteria (v6):
+Given: một `AutomationDefinition` đã chạy đúng, When: user lưu nó thành playbook, Then: hệ thống lưu definition đó làm template và **dùng chính `inputs.schema` sẵn có** làm hợp đồng tham số (KHÔNG sinh model params song song).
+And: Given: một playbook, When: user tạo instance mới với bộ inputs khác, Then: automation mới sinh ra không cần viết lại `intent`, inputs được **validate theo `inputs.schema`** trước khi lưu, và audit ghi rõ `derived_from_playbook_id`.
+And: Given: playbook được sửa sau khi đã có instance, When: template đổi, Then: hành vi versioning là tường minh: instance đang chạy **pin theo version cũ**, không bị đổi ngầm (tránh drift âm thầm).
+And: playbook có **ownership rõ ràng**: `workspace` (user tạo) vs `system` (Nowing ship sẵn) — không rò rỉ giữa workspace.
+And: playbook khai **tool-scoping**: chỉ subagent/tool cần thiết được phép gọi (giảm cost + tăng ổn định vs để agent tự chọn trong toàn bộ registry).
+_Nền tảng đã có (dùng lại, không xây mới): `AutomationDefinition.inputs` + `Inputs.schema_` · `PlanStep.params` render-at-execute · `templating/` (Jinja sandboxed, `{run, inputs, steps}`) · `ActionDefinition.params_schema` (`actions/types.py`) · `all_actions()` (`actions/store.py`) · `WorkspaceMcpToolSetting` (tiền lệ scope per-workspace)._
+_⚠️ Gate: KHÔNG build trước khi pilot BĐS 2 tuần cho tín hiệu retention — chưa biết `inputs.schema` cần field nào cho môi giới thì chưa build (xem `vision-lock-and-this-week-2026-08-04.md`)._
+'''
+verify = "hệ thống lưu definition đó làm template và **dùng chính `inputs.schema` sẵn có** làm hợp đồng tham số (KHÔNG sinh model params song song)"
+covers = ["R54", "R55", "R56", "R57"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-6-playbook-reuse"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Schema-Driven Form UI cho playbook & action"
+description = '''
+Thao tác nghiệp vụ bằng form/filter thay vì viết prompt dài,, để tôi dùng được mọi tool mà không cần học prompt, và tool mới có UI ngay.
+
+Acceptance criteria (v6):
+Given: một action/playbook có JSON Schema (`params_schema` hoặc `inputs.schema`), When: UI render nó, Then: form được **tự sinh từ schema** (không hard-code UI cho từng tool) — thêm tool mới = thêm schema, **không thêm UI**.
+And: Given: schema cần trải nghiệm bản địa (chọn quận, khoảng giá VNĐ, nhãn tiếng Việt), When: render, Then: renderer đọc **`x-ui` hints trong schema** (widget · label · options · đơn vị) để tùy biến — **giữ một renderer duy nhất**, không fork UI theo tool. *(Không có lớp hint này thì dự án sẽ bị kéo về hard-code UI từng tool — đúng thứ story muốn tránh.)*
+And: Given: user gõ yêu cầu tự nhiên (web hoặc Zalo/Telegram bot), When: LLM parse thành inputs, Then: inputs **BẮT BUỘC validate lại bằng schema (Pydantic) trước khi lưu** — không tin trực tiếp output LLM — rồi hiện form/xác nhận gọn để user sửa (chat → parse → **validate** → confirm).
+And: Given: một nghiệp vụ tần suất cao (Deal-Radar BĐS), When: cần trải nghiệm tối ưu, Then: cho phép override bằng filter UI chuyên biệt + nút **"Lưu tìm kiếm này thành cảnh báo"** (tái dùng thói quen filter sẵn có của môi giới, không bắt học prompt).
+And: danh sách tool KHÔNG phơi ra dạng menu kỹ thuật: gom theo vertical + ẩn sau tên nghiệp vụ người dùng hiểu.
+_⚠️ Gate: business — chỉ build sau pilot BĐS retention xanh (không phụ thuộc kỹ thuật 6.6)._
+'''
+verify = "form được **tự sinh từ schema** (không hard-code UI cho từng tool) — thêm tool mới = thêm schema, **không thêm UI**"
+covers = ["R54", "R55", "R56", "R57"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-7-schema-driven-form-ui-cho-playbook-action"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Generic Alert Engine"
+description = '''
+A single alert engine that watches any data source and notifies me when meaningful changes occur,, để i don't end up with 8 separate scheduler/notification implementations for different verticals.
+
+Acceptance criteria (v6):
+- Given: the Epic 6 automation scheduler, RunService, and notification dispatch exist, When: the Generic Alert Engine is built, Then: it reuses them instead of creating a new scheduler service.
+- Given: an alert rule is defined with `capability_id`, `query`, `schedule`, `diff_strategy`, and `notification_channels`, When: the scheduler triggers, Then: it runs the capability, computes delta against the last `alert_snapshot`, and dispatches notifications via the configured channels.
+- Given: the engine supports the built-in diff strategies `new_items`, `price_change`, and `threshold_cross`, When: a vertical story registers an `AlertRule` template, Then: it only provides data-specific parameters and does not implement its own scheduler or notification path.
+- Given: the engine runs, When: it creates or updates an `alert_snapshot`, Then: it stores `alert_rule_id`, `snapshot_json`, and `created_at` in Postgres.
+- Given: a signal capability (e.g. `funding.signal`, `hiring.signal`) is registered with `emits_signals=true`, When: an alert rule targets a sequence (`target_sequence_id`), Then: the engine emits an `EnrollmentRequested` domain event/Celery task to the Sequence bounded context; it does NOT treat `sequence_enrollment` as a notification channel.
+- Given: user preferences are configured, When: an alert triggers, Then: it respects `alert_subscriptions` (`user_id`, `alert_rule_template_id`, `channels`, `enabled`) and does not create per-vertical preference tables.
+
+**Diff Strategies:**
+- `new_items`: query, compare to last snapshot, notify new items. Used for job alerts (12.9) and news/competitor alerts (6.11).
+- `price_change`: compare price field, notify if delta > threshold. Used for stock alerts and price-drop alerts (6.11).
+- `threshold_cross`: compare field to threshold, notify on cross. Used for trend alerts and company event alerts (6.11).
+
+_Kỹ thuật (không phải AC):_ `AlertRule` table: `id` (UUID), `workspace_id`, `client_id` (CITEXT), `capability_id`, `query` (JSONB), `schedule`, `diff_strategy`, `threshold`, `notification_channels`, `target_sequence_id`, `target_step_id`, `enabled`. `alert_snapshots`, `alert_subscriptions`. Built as an Automation template/extension in `app/automations/` or `app/alerts/`. Governed by `AD-33`, Epic 6 scheduler, FR-44/49/50/51/52.
+'''
+verify = "it reuses them instead of creating a new scheduler service"
+covers = ["R10", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-8-generic-alert-engine"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Workspace `vertical` + Playbook Library"
+description = '''
+My workspace to declare its industry and show only relevant playbooks,, để i can pick a pre-built playbook for my vertical without designing a workflow from scratch.
+
+Acceptance criteria (v6):
+Given: a workspace, When: it is created or updated, Then: it has a `vertical` attribute (e.g. `real_estate`, `auto`, `b2b_equipment`, `general`), defaulting to `general` for backward compatibility.
+
+Given: a playbook or tool declares `verticals[]`, When: a user browses the library, Then: they only see items matching the workspace vertical (or `general`).
+
+Given: a workspace has a configured vertical, When: a user opens the playbook library, Then: they only see playbooks for that vertical (e.g. real estate: Deal-Radar, Verify cross-source, Match buyers, Write listing description).
+
+Given: a new vertical needs to be opened, When: adding a playbook, Then: it only requires a **definition + schema (data)**, no UI code changes and no new subagent — satisfying the G6 vertical expansion roadmap target.
+
+Given: a playbook is selected, When: the user runs it, Then: they fill in inputs validated against the playbook schema and the automation runs using the existing parameterized automation engine.
+
+_ADR cần chốt kèm: **tool = code (subagent builtin), nghiệp vụ = data (playbook definition)** — tránh tình trạng nghiệp vụ nửa nằm ở `registry.py` nửa nằm ở JSON._
+_Tham chiếu: `vertical-expansion-roadmap-2026-08-04.md` (G6: mở vertical mới bằng config, ≤2-4 tuần)._
+'''
+verify = "it has a `vertical` attribute (e.g. `real_estate`, `auto`, `b2b_equipment`, `general`), defaulting to `general` for backward compatibility"
+covers = ["R54", "R55", "R56", "R57"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-9-workspace-vertical-playbook-library"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Inbound Mail Gateway (`task@nowing.ai`) & Stateful Scheduled Tasks 2.0"
+description = '''
+---
+
+Acceptance criteria (v6):
+---
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R54", "R55", "R56", "R57"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-10-inbound-mail-gateway-task-nowing-ai-stateful-sched"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Vertical Alert Rule Templates"
+description = '''
+- **Given** Generic Alert Engine đã có, **When** user bật template "News Alerts & Topic Monitoring", **Then** tạo `AlertRule` với `capability_id='news.rss'`, `diff_strategy='new_items'`, lịch daily mặc định.
+
+Acceptance criteria (v6):
+- Given: Generic Alert Engine đã có, When: user bật template "News Alerts & Topic Monitoring", Then: tạo `AlertRule` với `capability_id='news.rss'`, `diff_strategy='new_items'`, lịch daily mặc định.
+- Given: template "Stock Price Alerts", When: bật, Then: tạo `AlertRule` với `capability_id='vietstock.scrape'`/`cafef.scrape`, `diff_strategy='price_change'` hoặc `threshold_cross`.
+- Given: template "Company Alerts", When: bật, Then: tạo `AlertRule` với `capability_id='masothue.scrape'`, `diff_strategy='threshold_cross'` theo dõi thay đổi trạng thái/ngành/người đại diện.
+- Given: template "Price Drop Alerts", When: bật, Then: tạo `AlertRule` với `capability_id='shopee.scrape'`/`lazada.scrape`, `diff_strategy='price_change'`.
+- Given: template "Competitor Tracking", When: bật, Then: tạo `AlertRule` theo dõi `new_items` (biến thể mới, tồn kho) và `price_change` trên sản phẩm đối thủ.
+- Given: template cần capability chưa có (ví dụ `lazada.scrape`), When: user bật, Then: UI hiển thị `not_available` và không tạo rule lỗi.
+- Given: alert từ template kích hoạt, When: user xem notification, Then: có deep-link đến kết quả đã index trên `chainlens-research` và hiển thị old-vs-new / lý do trigger.
+
+**Gộp từ:** Story 14.3, 15.3, 16.3, 17.3, 17.4.
+**Governed by:** AD-33, AD-34, AD-35.
+'''
+verify = "tạo `AlertRule` với `capability_id='news.rss'`, `diff_strategy='new_items'`, lịch daily mặc định"
+covers = ["R54", "R55", "R56", "R57"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-11-vertical-alert-rule-templates"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Narrative Report Engine for Indexed Data"
+description = '''
+- **Given** các topic đang theo dõi, **When** schedule "News Digest" chạy, **Then** engine query `chainlens-research` cho mỗi topic, lấy articles đã index, prompt LLM sinh summary có cấu trúc kèm `sourceId` citations.
+
+Acceptance criteria (v6):
+- Given: các topic đang theo dõi, When: schedule "News Digest" chạy, Then: engine query `chainlens-research` cho mỗi topic, lấy articles đã index, prompt LLM sinh summary có cấu trúc kèm `sourceId` citations.
+- Given: công ty/cổ phiếu theo dõi, When: schedule "Financial Trend" chạy, Then: engine query historical financial `Chunk[]`, mô tả trend (revenue growth, margin change) với supporting data points và citations.
+- Given: một công ty, When: request "Company Timeline", Then: engine gọi `chainlens-research` timeline API (hoặc search với timeline filters) và render events theo trình tự thời gian với source badges.
+- Given: LLM synthesis fail hoặc dataset rỗng, When: engine chạy, Then: trả `degraded=true` với `degradation_reasons` và retry action.
+- Given: report được tạo, When: user click citation, Then: source mở trong chat với provenance drawer.
+
+**Gộp từ:** Story 14.4, 15.4, 16.4.
+**Governed by:** AD-34, AD-35.
+'''
+verify = "engine query `chainlens-research` cho mỗi topic, lấy articles đã index, prompt LLM sinh summary có cấu trúc kèm `sourceId` citations"
+covers = ["R54", "R55", "R56", "R57"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-12-narrative-report-engine-for-indexed-data"
+

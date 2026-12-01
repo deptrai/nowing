@@ -1,0 +1,127 @@
+# Epic 36 — Medirus Unified Connection Contract (Nowing-side)
+
+[[entry]]
+id = 1
+type = "story"
+title = "Wire `x_crawl_post` Fallback & Graceful Unsupported Marking (P0 — unblock VN targets now)"
+description = '''
+The Medirus adapter to fall back to `x_crawl_post` when `x_scrape` is unavailable and to mark unserveable targets unsupported,, để vN-domain monitored targets return post-detail data instead of failing silently with XACT_404 (tool_not_found).
+
+Acceptance criteria (v6):
+- Given: `fetch_posts_for_target` invokes a tool that fails with `XACT_404` (tool_not_found), When: the adapter catches the error, Then: it invokes `fallback_crawl_post(target)` and retries once via `x_crawl_post`.
+- And: the `x_crawl_post` fallback arguments MUST include `platform` (mapped from `target.platform`) and `url`.
+- And: when `target` has no valid `http(s)` `target_url`/`target_id`, Then: `fallback_crawl_post` does not raise — the target is marked `unsupported` (`status='unsupported'`, `is_active=False`, committed) so the scheduler stops dispatching it.
+- And: when `x_crawl_post` also fails (timeout, `XACT_4001`, `XACT_5000`), the failure routes through the centralized error map (Story 36.3) — transient errors pause/retry, permanent errors mark `unsupported` after a retry threshold rather than on the first hiccup.
+'''
+verify = "it invokes `fallback_crawl_post(target)` and retries once via `x_crawl_post`"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "36-1-wire-x-crawl-post-fallback-graceful-unsupported-ma"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Loop-Scoped `MedirusMcpClient` Connection Cache"
+description = '''
+The MCP client bound to the running asyncio loop with re-initialization on loop change and serialized calls,, để consecutive Celery tasks on the same worker reuse a live session without crashing or leaking.
+
+Acceptance criteria (v6):
+- Given: `run_async_celery_task` creates a `new_event_loop()` per task and closes it, When: two ingest tasks run on the same worker, Then: each gets a working `MedirusMcpClient` session.
+- And: the client keys its session cache by `asyncio.get_running_loop()` and calls `session.initialize()` whenever the current loop differs from the cached loop or is closed; failed initialize evicts the cache entry rather than leaving a half-initialized client.
+- And: the cache is a `weakref.WeakKeyDictionary` keyed on the loop so dead loops and their clients are garbage-collected — no unbounded retention across thousands of tasks.
+- And: `call_tool` is serialized through a lock so concurrent coroutines on one loop cannot interleave streamable-http frames.
+- And: `accountId` and `proxyUrl` are passed per call via request arguments for multi-tenancy and are never stored on the session.
+'''
+verify = "each gets a working `MedirusMcpClient` session"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "36-2-loop-scoped-medirusmcpclient-connection-cache"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Centralized `XACT_*` → Task-Behavior Error Map"
+description = '''
+A single mapping from Medirus error codes to task behavior, with the adapter returning a behavior enum and the Celery layer executing it,, để every caller handles rate-limit, hibernation, and fatal errors identically.
+
+Acceptance criteria (v6):
+- Given: the adapter raises `MedirusMcpError` with a `code`, When: the ingest task handles it, Then: behavior is dispatched via one centralized map: `XACT_4291` → `retry(countdown=clamp(retry_after, 5..3600), max_retries=5)`; `ACCOUNT_HIBERNATION`/`PROXY_EXHAUSTED`/`XACT_5030` → pause target (set `last_scraped_at` into the future by `retry_after` or a default cooldown); `XACT_4010` → halt target; `XACT_5000` → retry up to 3 times then DLQ + halt; `XACT_4001` → log `suggestedAction` and pause.
+- And: the adapter returns a `TaskBehavior` enum + metadata (never calls `task.retry` itself) so non-Celery callers (API routes, CLI, health probes) are not coupled to Celery primitives.
+- And: an unmapped `code` or `code=None` falls through to a default `raise`/`pause` rather than a `KeyError`.
+- And: `XACT_5000` exhausting retries writes to `stream:social:failed` and halts the target rather than crash-looping every interval.
+'''
+verify = "behavior is dispatched via one centralized map: `XACT_4291` → `retry(countdown=clamp(retry_after, 5..3600), max_retries=5)`; `ACCOUNT_HIBERNATION`/`PROXY_EXHAUSTED`/`XACT_5030` → pause target (set `last_scraped_at` into the future by `retry_after` or a default cooldown); `XACT_4010` → halt target; `"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "36-3-centralized-xact-task-behavior-error-map"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Single-Writer Stream — Stop Nowing Publishing to `stream:social:raw_posts`"
+description = '''
+Nowing to consume `stream:social:raw_posts` only and never publish raw posts into it,, để medirus is the sole writer and the stream carries one canonical event schema.
+
+Acceptance criteria (v6):
+- Given: `REDIS_STREAM_ENABLED` and the Medirus stream hook (REQ-X2) is live, When: Nowing ingests, Then: it consumes exclusively via a consumer group and never executes `XADD` against `stream:social:raw_posts`.
+- And: `adapter_v2.ingest_raw_post_to_stream` is removed from the external stream path; if Nowing needs an internal ingest channel it uses a distinct name (e.g. `stream:social:internal_raw_posts`).
+- And: the cutover is gated by feature flag `MEDIRUS_STREAM_SINGLE_WRITER_ENABLED`; while the flag is off the legacy dual-write path still runs so no data is lost during the transition.
+- And: the story MUST NOT deploy until REQ-X2 is deployed and `health_probe_medirus` confirms Medirus emits events for the target platforms — otherwise VN/non-social ingestion blacks out.
+'''
+verify = "it consumes exclusively via a consumer group and never executes `XADD` against `stream:social:raw_posts`"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "36-4-single-writer-stream-stop-nowing-publishing-to-str"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Stream Consumer Schema Contract & DLQ Routing"
+description = '''
+The stream consumer to validate the thin-event schema and route violations to a dead-letter queue with an explicit reason,, để malformed or context-less events never drop silently or wedge the pending-entries list.
+
+Acceptance criteria (v6):
+- Given: an incoming thin event missing `workspace_id` or `content_snippet`, When: the consumer parses the payload, Then: it logs the schema-violation reason, routes the message to dead-letter queue `stream:social:failed`, and `XACK`s the original message so it does not sit in the PEL.
+- And: `SocialPostEvent` accepts `content_snippet` as an alias for `content` (`validation_alias=AliasChoices('content','content_snippet')`) so the field Medirus emits is not silently discarded.
+- And: an event with `schema_version` above the supported max routes to DLQ with `UNSUPPORTED_SCHEMA_VERSION`; a payload that fails JSON serialization on the DLQ path falls back to `repr()` and still `XACK`s.
+- And: a valid event produces a `social_post` with correct `workspace_id` and content for entity extraction (lead creation + `UNIQUE(workspace_id, platform, external_post_id)` dedup is owned by Epic 21/17 pipeline, out of scope here).
+- And: the consumer exposes a lag probe (`XINFO GROUPS` /`XPENDING`) on `stream:social:raw_posts`; when consumer lag crosses a threshold it logs/alerts so ingestion stoppage is not silent while the stream approaches `MAXLEN` truncation.
+'''
+verify = "it logs the schema-violation reason, routes the message to dead-letter queue `stream:social:failed`, and `XACK`s the original message so it does not sit in the PEL"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "36-5-stream-consumer-schema-contract-dlq-routing"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Canonical Action Matrix & Legacy Tool Deprecation"
+description = '''
+Target dispatch and validation driven by the Medirus canonical action catalog instead of a hard-coded `PLATFORM_TOOL_MAP`,, để action-name or argument changes on Medirus never require editing Nowing code.
+
+Acceptance criteria (v6):
+- Given: `x_actions_list` returns canonical `ActionDescriptor[]` for all platforms, When: `UniversalScrapeTargetMapper` or a `SocialMonitoredTarget` resolves, Then: the dispatch `action` and payload `args` are derived from the descriptor's canonical `action`/`requiredArgs` and dispatched via `x_scrape` — not from hard-coded tool/action mappings.
+- And: dispatch arguments are packaged as `x_scrape` nested form `{platform, action, args, context:{targetId, workspaceId}, accountId?, proxyUrl?}` — never flat top-level fields.
+- And: the catalog is cached with a TTL; on refresh failure or an empty/partial catalog it serves the stale cache or a validated static fallback matrix rather than failing all mappings.
+- And: `SocialMonitoredTarget` creation/update validates `platform`+`action` against the matrix (falling back to the static matrix when Medirus is down) and rejects unsupported combinations with a `422` error.
+- And: legacy per-platform tools migrate to `x_scrape` only behind feature flag `MEDIRUS_USE_UNIFIED_DISPATCH` and only for platforms whose descriptor + stream routing are confirmed live — so working Facebook/Twitter monitoring does not regress.
+
+> **Cross-repo note:** `SocialMonitoredTarget.platform` values must equal Medirus canonical platform keys; the shared matrix (REQ-X4) is the single source both sides validate against.
+'''
+verify = "the dispatch `action` and payload `args` are derived from the descriptor's canonical `action`/`requiredArgs` and dispatched via `x_scrape` — not from hard-coded tool/action mappings"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "36-6-canonical-action-matrix-legacy-tool-deprecation"
+

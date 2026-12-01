@@ -1,0 +1,332 @@
+# Epic 4 — Chat & Agents
+
+[[entry]]
+id = 7
+type = "story"
+title = "Pointer-Based Tabs with Live Title Resolution"
+description = '''
+Tabs to be lightweight pointers that resolve titles from the live source,, để tab state is fast to save/load and titles stay up to date without stale snapshots.
+
+Acceptance criteria (v6):
+Given: a workspace with documents and chats open in tabs, When: a document/chat title changes, Then: the tab bar reflects the new title without a full refresh.
+Given: many tabs, When: the app loads, Then: tab state is small (pointer: entity id + kind) and titles are fetched via `useResolvedTabs`.
+And: tab state uses the v2 storage key; And: fallback navigation works for pointer tabs.
+Given: tab pointer trỏ đến document/chat đã bị xóa hoặc `useResolvedTabs` fetch trả về 404 not found, When: tab bar render, Then: nó hiển thị placeholder, xóa pointer cũ, và không crash.
+
+**Kỹ thuật:** refactor `Tab` to pointer-only state, add `useResolvedTabs` hook, resolve document/chat title via Zero/`react-query`, render `TabBar` from resolved tabs.
+_FR-14 · upstream PR #1609._
+'''
+verify = "the tab bar reflects the new title without a full refresh"
+covers = ["R46", "R47", "R48", "R49", "R41", "R42", "R50", "R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-7-pointer-based-tabs-with-live-title-resolution"
+
+[[entry]]
+id = "8a"
+type = "story"
+title = "Extend `NewChatClient` telemetry"
+description = '''
+`NewChatClient` capture token usage, TTFB, turn id and finish status from `/api/v1/new_chat` SSE, so that `nowing_evals` can measure chat cost, latency and outcome per turn.
+
+Acceptance criteria (v6):
+Given: a chat turn completes and the SSE stream emits `data-token-usage` and `data-turn-info` frames,
+When: `NewChatClient` processes the stream,
+Then: it exposes `prompt_tokens`, `completion_tokens`, `total_tokens`, `cost_micros`, `ttfb_ms`, `turn_id`, and `finish_status` on `ArmResult` in the expected integer/string types.
+
+Given: an SSE frame is malformed, missing required fields, or the stream is closed early,
+When: the client parses it,
+Then: it logs the failure with `turn_id` (if available), sets missing numeric fields to `0` and string fields to `null`, and does not raise an unhandled exception.
+
+_FR-42 · NFR-10 · `nowing_evals/core/clients/new_chat.py`._
+'''
+verify = "it exposes `prompt_tokens`, `completion_tokens`, `total_tokens`, `cost_micros`, `ttfb_ms`, `turn_id`, and `finish_status` on `ArmResult` in the expected integer/string types"
+covers = ["R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8a-extend-newchatclient-telemetry"
+
+[[entry]]
+id = "8b"
+type = "story"
+title = "Chat Regression Benchmark Suite"
+description = '''
+`nowing_evals run chat regression` over a representative query set, so that every deploy is checked for latency/cost/citation drift.
+
+Acceptance criteria (v6):
+Given: a representative query dataset with tags (memory, document, deep-research, multi-tool, creative) is ingested,
+When: `nowing_evals run chat regression` executes,
+Then: it runs every case, computes p95 latency/TTFB, error rate, finish rate, citation count, and cost/turn, and produces a `gate.yaml`-compatible report that flags drift against the ratified baseline.
+
+Given: the ratified `baseline.yaml` is missing or has no matching tag,
+When: the suite runs,
+Then: it raises `QualityBenchmarkConfigError` with the missing tag/baseline path and exits non-zero.
+
+Given: a live web source returns CAPTCHA, rate-limit, or 5xx,
+When: the suite runs,
+Then: it classifies the error as `external_flake`, does not retry more than the configured limit, and includes the failure in the aggregate `error_rate`.
+
+_FR-42 · NFR-10 · `nowing_evals/suites/chat/regression/`._
+'''
+verify = "it runs every case, computes p95 latency/TTFB, error rate, finish rate, citation count, and cost/turn, and produces a `gate.yaml`-compatible report that flags drift against the ratified baseline"
+covers = ["R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8b-chat-regression-benchmark-suite"
+
+[[entry]]
+id = "8c"
+type = "story"
+title = "Production query sampler + anonymizer"
+description = '''
+To extract and anonymize real production queries for the benchmark dataset, so that regression tests reflect actual usage without leaking PII.
+
+Acceptance criteria (v6):
+Given: production query logs exist and the environment has `EVAL_QUERY_SAMPLING_OPT_IN=true`,
+When: the sampler runs,
+Then: it reads the logs, strips PII (phone, email, IP, user names), replaces workspace/user identifiers with stable hashes, and writes a `gate.yaml`-compatible dataset.
+
+Given: no logs exist, PII stripping fails, or `EVAL_QUERY_SAMPLING_OPT_IN` is not true,
+When: the sampler runs,
+Then: it logs the reason, outputs an empty or unchanged dataset, and exits `0` without crashing or writing partial data.
+
+_FR-42 · NFR-10 · `market-*-production-query-sampler-research-2026-08-02.md`._
+'''
+verify = "it reads the logs, strips PII (phone, email, IP, user names), replaces workspace/user identifiers with stable hashes, and writes a `gate.yaml`-compatible dataset"
+covers = ["R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8c-production-query-sampler-anonymizer"
+
+[[entry]]
+id = "8cfollowup"
+type = "story"
+title = "Sampler Hardening"
+description = '''
+Sampler có HMAC hash + DB error handling + test cleanup,, để sampler robust khi trở thành automated job.
+
+Acceptance criteria (v6):
+Given: a workspace identifier and the configured `EVAL_QUERY_SAMPLING_HMAC_KEY` secret,
+When: the sampler hashes an identifier for the dataset,
+Then: it uses HMAC-SHA256 with that secret rather than plain SHA256 so the same workspace always yields the same keyed hash but the hash cannot be reversed offline.
+
+Given: the database connection drops, the query times out, or a SQL error is raised while the sampler is reading production logs,
+When: the sampler catches the exception,
+Then: it logs the error with a `sampler_db_error` event and `workspace_id` context, returns an empty or unchanged dataset, and exits `0` without crashing.
+
+Given: `tests/evals/chat/test_chat_query_sampler.py` uses an async database session with a context manager,
+When: any test inside that session fails,
+Then: `__aexit__` rolls back the transaction and does not leave rows behind for the next test.
+
+_Source: code review defer items từ 4-8c. Priority: P3. Effort: 1 day. Trigger: khi sampler trở thành automated job._
+'''
+verify = "it uses HMAC-SHA256 with that secret rather than plain SHA256 so the same workspace always yields the same keyed hash but the hash cannot be reversed offline"
+covers = ["R46", "R47", "R48", "R49", "R41", "R42", "R50", "R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8c-followup-sampler-hardening"
+
+[[entry]]
+id = "8d"
+type = "story"
+title = "Chat quality benchmark with LLM-as-judge"
+description = '''
+`chat/quality` judge responses on groundedness, citation accuracy, and helpfulness, so that quality regressions are caught before deploy.
+
+Acceptance criteria (v6):
+Given: the `chat/quality` suite is configured with a judge model distinct from the tested model and a representative dataset with tags (memory, document, deep-research, multi-tool, creative),
+When: `nowing_evals run chat quality` executes,
+Then: it judges every turn for groundedness, citation accuracy, and helpfulness; reports an aggregate score and per-tag breakdown; and writes a `gate.yaml`-compatible report with p50/p95 per metric.
+
+Given: a turn contains no citations but the metric requires citation scoring,
+When: the judge evaluates,
+Then: citation accuracy for that turn is recorded as `0` (not `null` or `NaN`) and included in the aggregate denominator.
+
+Given: the judge model is unavailable, returns malformed JSON, or returns scores outside the configured rubric range,
+When: the suite runs,
+Then: it logs the failing turn with `turn_id` and `judge_error`, skips scoring for that turn, exits with a non-zero status, and does not publish partial/invalid results.
+
+Given: the dataset is empty, smaller than the configured minimum-sample threshold, or missing required tags,
+When: the suite starts,
+Then: it raises `QualityBenchmarkConfigError` with a clear validation message before any judge calls are made.
+
+**Validation:**
+- Unit test: `test_chat_quality_judge_scoring.py` — mock judge returns deterministic groundedness/citation/helpfulness scores; assert aggregate and per-tag breakdown.
+- Unit test: `test_chat_quality_missing_config.py` — missing `judge_model` or dataset path raises `QualityBenchmarkConfigError`.
+- Unit test: `test_chat_quality_invalid_judge_response.py` — malformed JSON / out-of-range scores are logged and the run fails closed.
+- Integration test: `test_chat_quality_end_to_end.py` — run on a 10-turn labeled dataset and verify output schema and metric bounds.
+
+_FR-42 · `nowing_evals/suites/chat/quality/`._
+'''
+verify = "it judges every turn for groundedness, citation accuracy, and helpfulness; reports an aggregate score and per-tag breakdown; and writes a `gate.yaml`-compatible report with p50/p95 per metric"
+covers = ["R46", "R47", "R48", "R49", "R41", "R42", "R50", "R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8d-chat-quality-benchmark-with-llm-as-judge"
+
+[[entry]]
+id = "8dfollowup"
+type = "story"
+title = "Quality Benchmark Test Robustness"
+description = '''
+Quality benchmark tests handle missing gate, để tests don't fail in CI if the fixture file is missing.
+
+Acceptance criteria (v6):
+Given: the `chat/quality` test looks for a `gate.yaml` fixture and the file is missing or empty,
+When: the test starts,
+Then: it calls `pytest.skip` (or equivalent) with a clear message naming the missing fixture path and does not raise `FileNotFoundError` or `QualityBenchmarkConfigError`.
+
+Given: the same missing `gate.yaml` scenario,
+When: CI runs the quality benchmark test suite,
+Then: the suite exits `0` for that test as `skipped` and the CI job is not marked as failed.
+
+_Source: code review defer item từ 4-8d. Priority: P3. Effort: 0.5 day. Trigger: làm trước — rủi ro thấp nhất._
+'''
+verify = "it calls `pytest.skip` (or equivalent) with a clear message naming the missing fixture path and does not raise `FileNotFoundError` or `QualityBenchmarkConfigError`"
+covers = ["R46", "R47", "R48", "R49", "R41", "R42", "R50", "R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8d-followup-quality-benchmark-test-robustness"
+
+[[entry]]
+id = "8e"
+type = "story"
+title = "CI / deploy gate for chat regression"
+description = '''
+CI block deploy if `chat/regression` drifts beyond ratified baseline, so that bad changes do not reach production.
+
+Acceptance criteria (v6):
+Given: a CI workflow runs `nowing_evals run chat regression` with a ratified `baseline.yaml`,
+When: any per-tag metric drifts beyond the configured tolerance,
+Then: the workflow exits non-zero, blocks the deploy, and sends a Slack/Telegram notification with the drift summary.
+
+Given: the baseline is not yet ratified and `--fail-on-unratified` is set,
+When: the workflow runs,
+Then: it fails with a clear message that the baseline is unratified.
+
+Given: the baseline is not yet ratified and `--fail-on-unratified` is not set,
+When: the workflow runs,
+Then: it prints a warning, records the current run as a candidate baseline, and exits `0`.
+
+Given: the eval command crashes or returns a non-`0` exit code,
+When: CI runs,
+Then: it fails the build, logs the exit code, and does not proceed to deploy.
+
+_NFR-10 · `gate.yaml` · CI workflow._
+'''
+verify = "the workflow exits non-zero, blocks the deploy, and sends a Slack/Telegram notification with the drift summary"
+covers = ["R46", "R47", "R48", "R49", "R41", "R42", "R50", "R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8e-ci-deploy-gate-for-chat-regression"
+
+[[entry]]
+id = "8f"
+type = "story"
+title = "Benchmark stability"
+description = '''
+The benchmark robust against live web variance, so that flaky external factors do not mask real regressions.
+
+Acceptance criteria (v6):
+Given: a benchmark run hits live web sources and observes CAPTCHA, rate-limit, or 5xx responses,
+When: the runner classifies the failure,
+Then: it records operational metrics (`scrape_drop_rate`, `rate_limited_count`, `captcha_count`), does not count the failed turn in the regression gate, and continues the run.
+
+Given: a multi-turn thread fails mid-run (e.g. second turn returns `error` or stream is closed),
+When: the runner continues,
+Then: it marks the remaining turns in that thread as `error`, releases the thread context, and does not leak state into the next case.
+
+Given: the scrape drop rate for a tag exceeds the configured `max_external_flake_rate`,
+When: the suite finishes,
+Then: it flags the tag as `under_instrumented` in the report and does not block the deploy on that tag alone.
+
+_FR-42 · NFR-10 · `nowing_evals` runner._
+'''
+verify = "it records operational metrics (`scrape_drop_rate`, `rate_limited_count`, `captcha_count`), does not count the failed turn in the regression gate, and continues the run"
+covers = ["R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8f-benchmark-stability"
+
+[[entry]]
+id = "8g"
+type = "story"
+title = "Benchmark mode/tier matrix and local vs production parity"
+description = '''
+Benchmark matrix cover speed/balanced/quality/auto modes and local vs prod parity, so that cost/latency claims are validated across configurations.
+
+Acceptance criteria (v6):
+Given: `chat/regression` is run across `speed`, `balanced`, `quality`, and `auto` modes with a consistent query set,
+When: results are aggregated,
+Then: the report contains p50/p95/p99 latency, cost/turn, finish rate, and citation count per resolved mode, and a `mode=auto` breakdown of how many turns resolved to each sub-mode.
+
+Given: a resolved-mode bucket has fewer samples than `min_bucket_samples`,
+When: percentiles are computed,
+Then: the bucket is flagged `under-sampled` and no percentiles are fabricated.
+
+Given: a local run and a production run of the same query set both complete,
+When: the local/prod comparison runs,
+Then: it reports per-mode p95 latency/cost diff and flags any divergence beyond the configured tolerance with a diff summary.
+
+_FR-42 · NFR-10 · `report-per-mode.md`._
+'''
+verify = "the report contains p50/p95/p99 latency, cost/turn, finish rate, and citation count per resolved mode, and a `mode=auto` breakdown of how many turns resolved to each sub-mode"
+covers = ["R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8g-benchmark-mode-tier-matrix-and-local-vs-production"
+
+[[entry]]
+id = "8h"
+type = "story"
+title = "Mode-Aware Chat Policy for Latency/Cost"
+description = '''
+`new_chat` to respect the requested `mode` (speed/balanced/quality/auto) when selecting tools, retrieval depth, and escalation to deep research,, để `chat/regression` passes latency, TTFB, and cost gates without losing answer quality.
+
+Acceptance criteria (v6):
+Given: `mode=speed` and a question about an uploaded document, When: the agent runs, Then: it performs a minimal knowledge-base search (`top_k=1`, `max_passages=4`), does not use `task`/deep research/web tools, and answers within the speed-mode latency gate of **≤15 seconds**.
+Given: `mode=balanced` with a mentioned document, When: the agent runs, Then: it uses at most two knowledge-base calls and one `task`, does not escalate to deep research, and `chat/regression` p95 cost stays under the balanced-mode budget of **≤100,000 micros** (~$0.10).
+Given: `mode=quality` and no document is mentioned, When: the first knowledge-base search returns no relevant hits, Then: the agent may call deep research for web/deep research.
+Given: `mode=auto` and a single-document question, When: the agent has made **5 tool calls**, Then: a tool-call budget forces it to answer.
+And: `chat/regression` with the large-doc dataset passes all p95 latency, TTFB, and cost gates; `chat/quality` still passes correctness/citation/completeness. Detailed spec: `@doc/specs/2026-08-05/new-chat-mode-aware-latency-cost-policy`.
+_FR-42 · NFR-10 · `sprint-change-proposal-2026-08-05-chat-mode-policy.md`._
+'''
+verify = "it performs a minimal knowledge-base search (`top_k=1`, `max_passages=4`), does not use `task`/deep research/web tools, and answers within the speed-mode latency gate of **≤15 seconds**"
+covers = ["R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8h-mode-aware-chat-policy-for-latency-cost"
+
+[[entry]]
+id = "8hfollowup"
+type = "story"
+title = "Mode-Aware Chat Policy Hardening"
+description = '''
+Mode budget có concurrent safety + ChainLens conditional gating,, để budget counter không race và ChainLens chỉ trigger khi cần.
+
+Acceptance criteria (v6):
+Given: concurrent tool calls trong 1 turn, When: budget counter update, Then: dùng atomic update tránh race.
+Given: mode=quality và mentioned_document_ids không rỗng, When: agent chạy, Then: KHÔNG trigger ChainLens (user đã scope document).
+Given: mode=quality, no mentioned_docs, AND first KB search trả hits, When: agent chạy, Then: KHÔNG trigger ChainLens.
+Given: mode=quality, no mentioned_docs, AND first KB search trả empty, When: agent chạy, Then: ChainLens được phép trigger.
+
+_Source: code review defer items từ 4-8h. Priority: P2. Effort: 2-3 days. Trigger: khi ChainLens cost là pain point._
+'''
+verify = "dùng atomic update tránh race"
+covers = ["R46", "R47", "R48", "R49", "R41", "R42", "R50", "R89"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-8h-followup-mode-aware-chat-policy-hardening"
+
