@@ -1,0 +1,280 @@
+# Epic 10 — Connector & Scraper Expansion
+
+[[entry]]
+id = 1
+type = "story"
+title = "Batdongsan.com.vn Scraper"
+description = '''
+To scrape property listings from batdongsan, để i can track market trends, prices, supply, and locations in my workspace.
+
+Acceptance criteria (v6):
+Given: a valid batdongsan.com.vn mobile API request, When: the scraper receives an obfuscated response, Then: it decodes the response into a typed listing list with standard fields (`listing_id`, `title`, `price`, `area`, `location`, `district`, `city`, `post_date`, `thumbnail_url`, `detail_url`, `phone`, `phone_display`).
+
+Given: a listing detail page with authenticated cookies, When: the scraper fetches the phone number, Then: it returns the full `phone` number and keeps the session valid for the token lifetime.
+
+Given: a scraping job, When: pagination, `max_pages`/`max_items`, or a 0.5s/proxy rate limit is applied, Then: the system respects those limits and returns results without hard-failing.
+
+Given: the upstream API returns an unexpected shape, rate limit, or decode error, When: the scraper handles it, Then: it returns `degraded=true` with a clear reason and does not crash.
+
+Given: a listing is successfully scraped, When: billing is recorded, Then: each listing is billed via the appropriate usage unit and the capability is exposed through REST, agent, and MCP interfaces.
+
+Given: an admin user pastes JSON cookies on the scraper-accounts page, When: the system processes them, Then: it extracts the bearer token automatically, persists the account, and supports session renewal capture.
+
+_Implementation hints (not AC):_ Decode pipeline is `gzip → base64 → nibble-swap → Latin-1 JSON`. Phone unmask uses `AsyncStealthySession` + `DecryptPhone` XHR and pre-warms `/dang-nhap` before `con.ses.id` expires. Billing unit is `BATDONGSAN_ITEM`. Session capture can use `scripts/capture_batdongsan_session.py` with CDP or headed Playwright. Add `app/proprietary/platforms/batdongsan/` (BSL 1.1) for fetcher/parser and `app/capabilities/batdongsan/scrape/` (Apache-2.0) for capability/executor/definition, following the `reddit.scrape` pattern.
+
+_FR-6 · AD-3 · AD-16 · AD-19 · `technical-batdongsan-scraper-research-2026-08-02.md`._
+'''
+verify = "it decodes the response into a typed listing list with standard fields (`listing_id`, `title`, `price`, `area`, `location`, `district`, `city`, `post_date`, `thumbnail_url`, `detail_url`, `phone`, `phone_display`)"
+covers = ["R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-1-batdongsan-com-vn-scraper"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Chotot.vn / Nhà Tốt Scraper"
+description = '''
+To scrape property listings from `chotot, để i can cross-compare classified listings with batdongsan.
+
+Acceptance criteria (v6):
+Given: a Chotot Nhà Tốt category URL (`nha-dat`, `ban-can-ho`, `ban-nha-rieng`, `cho-thue`), When: the scraper runs, Then: it returns a typed listing list with `listing_id`, `title`, `price`, `area`, `location`, `district`, `city`, `post_date`, `thumbnail_url`, `detail_url`, `seller_type`.
+
+Given: a JS-rendered page or anti-bot challenge, When: the scraper encounters it, Then: it uses a headless browser, retries with proxy rotation on block, and returns `degraded=true` with reason on CAPTCHA or layout change without hard-failing.
+
+Given: a scraping job with pagination settings, When: `max_pages`/`max_items` or a 1s/proxy rate limit is configured, Then: the system respects those limits and returns results.
+
+Given: a listing is successfully scraped, When: billing is recorded, Then: each listing is billed via `CHOTOT_BDS_ITEM` and the capability is exposed through REST, agent, and MCP interfaces.
+
+**Kỹ thuật (không phải AC):** thêm `app/proprietary/platforms/chotot/` (BSL 1.1) cho fetcher/parser và `app/capabilities/chotot/scrape/` (Apache-2.0) cho capability/executor/definition, theo pattern `reddit.scrape`.
+
+_FR-6 · AD-3 · AD-16 · AD-19 · `market-vietnam-real-estate-research-data-scraping-landscape-research-2026-08-03.md`._
+'''
+verify = "it returns a typed listing list with `listing_id`, `title`, `price`, `area`, `location`, `district`, `city`, `post_date`, `thumbnail_url`, `detail_url`, `seller_type`"
+covers = ["R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-2-chotot-vn-nha-tot-scraper"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Muaban.net BĐS Scraper"
+description = '''
+To scrape property listings from `muaban, để i can broaden cross-compare coverage beyond batdongsan and chotot.
+
+Acceptance criteria (v6):
+Given: a Muaban BĐS category URL (`nha-dat` bán/cho thuê, căn hộ, nhà riêng, đất), When: the scraper runs, Then: it returns a typed listing list with `listing_id`, `title`, `price`, `area`, `location`, `district`, `city`, `post_date`, `thumbnail_url`, `detail_url`, `seller_type`.
+
+Given: sub-category and region pagination, When: the scraper paginates, Then: it handles sub-category + region pages and reuses anti-bot patterns from the chotot scraper where applicable.
+
+Given: a scraping job with pagination settings, When: `max_pages`/`max_items` or a 1s/proxy rate limit is configured, Then: the system respects those limits and returns results.
+
+Given: an upstream block, layout change, or decode error, When: the scraper handles it, Then: it returns `degraded=true` with a clear reason and does not hard-fail.
+
+Given: a listing is successfully scraped, When: billing is recorded, Then: each listing is billed via `MUABAN_BDS_ITEM` and the capability is exposed through REST, agent, and MCP interfaces.
+
+**Kỹ thuật (không phải AC):** thêm `app/proprietary/platforms/muaban/` (BSL 1.1) cho fetcher/parser và `app/capabilities/muaban/scrape/` (Apache-2.0) cho capability/executor/definition.
+
+_FR-6 · AD-3 · AD-16 · AD-19 · `market-vietnam-real-estate-research-data-scraping-landscape-research-2026-08-03.md`._
+'''
+verify = "it returns a typed listing list with `listing_id`, `title`, `price`, `area`, `location`, `district`, `city`, `post_date`, `thumbnail_url`, `detail_url`, `seller_type`"
+covers = ["R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-3-muaban-net-b-s-scraper"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Vietnam BĐS Listing Aggregator & Cross-Source Trust Score"
+description = '''
+The system to merge and score listings from multiple Vietnamese BĐS sources,, để i can trust the price and detect fake/duplicate listings.
+
+Acceptance criteria (v6):
+Given: listings from `batdongsan`, `chotot`, `muaban` and future P1/P2 sources, When: the aggregator runs, Then: it normalizes them into a common schema.
+
+Given: a group of normalized listings for the same property, When: the aggregator computes `confidence_score`, Then: the score reflects source authority, number of matching sources, `post_date`, and price similarity.
+
+Given: two listings with the same address or title but price difference greater than 20%, When: the aggregator compares them, Then: it flags a conflict for review.
+
+Given: duplicate listings across sources, When: the aggregator deduplicates, Then: it matches by phone, normalized address, or image hash and keeps a single merged record with provenance.
+
+Given: `N` listings are scraped and normalized to `Chunk[]`, When: the batch is ready, Then: Nowing calls `POST /v1/ingest/scraper` on `chainlens-research` with `source: 'nowing_scraper'` and returns `ingestJobId` to the user/run.
+
+Given: duplicate listings and confidence scores, When: the aggregator sends normalized `Chunk[]` to `chainlens-research`, Then: deduplication and confidence metadata (`source_count`, `confidence_score`, `conflict_flags`) are returned as chunk metadata and are not stored in Nowing `Memory`/`ResearchThread` as a search corpus.
+Given: một nguồn (`batdongsan`, `chotot`, `muaban`) trả về 403/429/5xx hoặc listing set rỗng, When: aggregator chạy, Then: kết quả `degraded=true` với `degradation_reasons` và các source còn lại vẫn được ingest.
+
+**Kỹ thuật (không phải AC):** thêm `app/services/bds_aggregator/` để normalize/dedupe listings rồi gửi `Chunk[]` tới `chainlens-research` qua `POST /v1/ingest/scraper`; không mở rộng `Memory`/`ResearchThread` để lưu aggregated listing làm search corpus.
+_FR-6 · FR-32 · FR-39 · AD-11.1 · `market-vietnam-real-estate-data-scraping-landscape-research-2026-08-03.md`._
+'''
+verify = "it normalizes them into a common schema"
+covers = ["R40", "R71"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-4-vietnam-b-s-listing-aggregator-cross-source-trust"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Anti-Bot / CAPTCHA Screenshot Escalation"
+description = '''
+CAPTCHA or anti-bot blocks to be captured as a screenshot and surfaced in the Inbox for human review,, để we can audit blocks and decide whether to rotate credentials, proxy, or rate-limit.
+
+Acceptance criteria (v6):
+Given: a scraper fetcher detects a CAPTCHA/anti-bot challenge (HTTP 403/429 with challenge page, HTML containing "captcha", "robot check", or known anti-bot markers),
+When: the capability executor handles the failure,
+Then: it captures a screenshot of the page, uploads it to durable storage, and creates an `InboxItem` with kind `anti_bot_escalation`, linking the run id, capability, and screenshot URL.
+
+Given: the `InboxItem` is created,
+When: an admin opens the Inbox,
+Then: they see the item with metadata (domain, capability, timestamp, screenshot thumbnail, run id) and can mark it resolved/retry.
+
+Given: a scraper hits an anti-bot escalation,
+When: the capability returns to the user/agent,
+Then: it returns `degraded=true` with a clear `reason` and `next_action` guidance, and does not crash or silently return empty.
+
+Given: the screenshot storage is unavailable,
+When: the escalation occurs,
+Then: the Inbox item is still created without the screenshot, and a counter `anti_bot_screenshot_failure` is emitted.
+
+_Governed by `AD-19`, `AD-3`, `AD-16`._
+'''
+verify = "it captures a screenshot of the page, uploads it to durable storage, and creates an `InboxItem` with kind `anti_bot_escalation`, linking the run id, capability, and screenshot URL"
+covers = ["R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-5-anti-bot-captcha-screenshot-escalation"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Chợ Tốt Multi-Category Scraper"
+description = '''
+To scrape listings from any major vertical (`xe cộ`, `điện tử`, `việc làm`, `đồ gia dụng`, `vật nuôi`, `dịch vụ`, `thời trang`, v, để one scraper foundation returns typed, useful data for each category instead of a BĐS-shaped record full of nulls.
+
+Acceptance criteria (v6):
+Given: the existing Chợ Tốt BĐS scraper uses `gateway.chotot.com/v1/public/ad-listing` with `cg` and `st` parameters,
+When: Story 10.6 is complete,
+Then: the fetcher supports a `category` input that maps to the correct `cg`, `st`, and detail URL origin for each vertical, and the BĐS `property_type` mapping keeps working.
+
+Given: public `cg` codes for each vertical (`2010/2020` BĐS, `4010/4020` vehicles, `5000` electronics, `7000` home goods, `9000` fashion, v.v.),
+When: the mapping module is loaded,
+Then: it exposes a deterministic lookup from stable slugs (`cars`, `motorbikes`, `electronics`, `jobs`, `home_goods`, `pets`, `fashion`, `services`) to `cg` and per-vertical `listing_type` default.
+
+Given: an unsupported category slug,
+When: the scraper runs,
+Then: it fails fast with `category_not_supported` and does not silently fall back to BĐS.
+
+Given: a listing is parsed,
+When: `detail_url` is built,
+Then: it uses the vertical's canonical origin (`nhatot.com`, `xe.chotot.com`, `vieclamtot.com`, `www.chotot.com`, v.v.) and `list_id` as `/{list_id}.htm` (best-effort; redirect acceptable), not hardcoded to `nhatot.com`.
+
+Given: the public `loadRegions` endpoint returns the shared region/area tree,
+When: the scraper resolves `city`/`district` for any supported category,
+Then: it reuses the existing `_resolve_region_v2` / `_resolve_area_v2` logic. A per-vertical region loader is added only if a real category proves the tree differs.
+
+Given: the current `ChototBdsListing` schema with BĐS-only fields (`area`, `rooms`, `floors`, `toilets`, `property_type`),
+When: Story 10.6 is complete,
+Then: there is a generic `ChototListing` schema with common fields plus a per-category `attributes: dict[str, Any]` bag for vertical-specific fields.
+
+Given: a vehicle ad from `xe.chotot.com`,
+When: it is parsed,
+Then: `attributes` includes `make`, `model`, `year`, `mileage`, `fuel_type`, `transmission`, `condition`, `vehicle_type` where present.
+
+Given: a job ad from `vieclamtot.com`,
+When: it is parsed,
+Then: `attributes` includes `salary_min`, `salary_max`, `salary_string`, `job_type`, `company_name`, `experience`, `education`, `benefits` where present.
+
+Given: an electronics / home goods / fashion ad,
+When: it is parsed,
+Then: `attributes` includes `brand`, `condition`, `warranty`, `accessories` where present; no BĐS-only fields are emitted as null.
+
+Given: the gateway returns an unmapped `cg`,
+When: the listing is parsed,
+Then: `parse_generic` captures fields into `attributes`, sets `category="unknown"`, and the executor marks the run `degraded` and does not bill the listing.
+
+**Kỹ thuật (không phải AC):** Spike `cg`/`st`/region/detail URL/phone behavior; replace `_PROPERTY_TYPE_TO_CG` with `_CATEGORY_CONFIG` dict; refactor `scraper.py` to `scrape_chotot`; move `_build_detail_url`; update `schemas.py` with `ChototListing` and mark `ChototBdsListing` deprecated; implement lightweight parser dispatch (`parse_vehicle`, `parse_job`, `parse_general_goods`, `parse_generic`). Tests for mapping, parsers, and one live integration.
+
+_See full story file: `implementation-artifacts/stories/10-6-chotot-multi-category-scraper.md`._
+'''
+verify = "the fetcher supports a `category` input that maps to the correct `cg`, `st`, and detail URL origin for each vertical, and the BĐS `property_type` mapping keeps working"
+covers = ["R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-6-cho-tot-multi-category-scraper"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Chợ Tốt Multi-Category Capability and Billing"
+description = '''
+A single `chotot, để users can research Chợ Tốt vehicles, jobs, electronics, and goods without separate capabilities or mis-billed BĐS rates.
+
+Acceptance criteria (v6):
+Given: the existing `chotot_bds.scrape` capability is registered with `BillingUnit.CHOTOT_BDS_ITEM`,
+When: Story 10.7 is complete,
+Then: a single `chotot.scrape` capability is registered with `category` as required input, and `chotot_bds.scrape` is kept as a deprecated alias.
+
+Given: `chotot.scrape` runs with `category=cars` and returns 12 listings,
+When: billing is recorded,
+Then: `TokenUsage.usage_type="chotot_item"`, `cost_micros = 12 × CHOTOT_SCRAPE_MICROS_PER_ITEM`, and `call_details` includes `category="cars"`.
+
+Given: `chotot.scrape` runs with `category=electronics` and returns 0 listings due to a block,
+When: the output is `degraded=true`,
+Then: `cost_micros=0` and `degradation_reason` is preserved.
+
+Given: `chotot.scrape` returns a listing with `category="unknown"`,
+When: billing is computed,
+Then: that listing is not counted and `degradation_reason="unknown_category"` is returned.
+
+Given: the pre-flight wallet gate `gate_capability`,
+When: `chotot.scrape` is called with `max_items=20` and `category=jobs`,
+Then: the gate reserves `20 × CHOTOT_SCRAPE_MICROS_PER_ITEM` micros.
+
+Given: existing `chotot_bds.scrape` consumers,
+When: the new capability is live,
+Then: `chotot_bds.scrape` keeps working for at least one release as an alias, with a deprecation note in the docs.
+
+**Kỹ thuật (không phải AC):** Architecture decision recorded for single `chotot.scrape`; add `BillingUnit.CHOTOT_ITEM` and `CHOTOT_SCRAPE_MICROS_PER_ITEM` config; update `app/capabilities/core/billing.py`; register/alias in `definition.py`, `executor.py`, `schemas.py`; add docs and `.env.example`. Unit + integration + regression tests.
+'''
+verify = "a single `chotot.scrape` capability is registered with `category` as required input, and `chotot_bds.scrape` is kept as a deprecated alias"
+covers = ["R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-7-cho-tot-multi-category-capability-and-billing"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Spatial Planning & Land Zoning GIS"
+description = '''
+To query land zoning classifications (`ONT`, `ODT`, `DGT`, `CX`) by GPS coordinates,, để i can immediately verify if a property listing in Batdongsan/Chotot/Telegram is in a road expansion or public park planning zone.
+
+Acceptance criteria (v6):
+- Given: spatial polygon dataset of Vietnam land zoning (Shapefile/GeoJSON in VN-2000 or WGS84), When: ingested, Then: geometry is validated with `ST_MakeValid()`, converted to WGS84 via `ST_Transform(geom, 4326)` or `pyproj`, subdivided with `ST_Subdivide()` for fast spatial indexing, and stored in `spatial_planning_zones` with unique constraint `(province, district, zone_code, polygon_hash)` and PostGIS GIST index on `polygon_geometry`.
+- Given: GPS coordinates (`latitude`, `longitude`), When: calling `SpatialPlanningService.query_zoning(lat, lng)`, Then: it validates coordinate bounds (`102.0 <= lng <= 109.5`, `8.5 <= lat <= 23.5`), constructs point `ST_SetSRID(ST_MakePoint(lng, lat), 4326)` (preserving `(X=lng, Y=lat)` ordering), and executes `ST_Intersects()`, returning zoning classification within $\le 10$ms; if outside mapped zones, falls back safely to `zone_code: "UNZONED"` with `status: "NO_PLANNING_RESTRICTION"`.
+- Given: property listings scraped from Batdongsan, Chotot, or Telegram, When: geocoded, Then: the system automatically enriches the listing with spatial zoning tags (`"Dính quy hoạch mở đường"` or `"100% Đất ở đô thị"`).
+- Given: an AI Agent session, When: calling `realestate_check_zoning(lat, lng)`, Then: spatial planning status and confidence level are returned.
+
+**Validation & Testing:**
+- Unit tests: `test_spatial_planning.py` (Coordinate ordering assertion `(lng, lat)`, VN-2000 reprojection).
+- Integration test: `test_postgis_spatial_query.py` (PostGIS `ST_Intersects` query latency $\le 10$ms).
+- Mutation gate target: `SpatialPlanningService` $\ge 85\%$ mutation score.
+
+_AD-GIS-1 · AD-GIS-2 · AD-GIS-4 · AD-GIS-5 · AD-GIS-6 · Governed by `architecture-bds-planning-and-dkkd-2026-08-15`_
+'''
+verify = "geometry is validated with `ST_MakeValid()`, converted to WGS84 via `ST_Transform(geom, 4326)` or `pyproj`, subdivided with `ST_Subdivide()` for fast spatial indexing, and stored in `spatial_planning_zones` with unique constraint `(province, district, zone_code, polygon_hash)` and PostGIS GIST index"
+covers = ["R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-8-spatial-planning-land-zoning-gis"
+

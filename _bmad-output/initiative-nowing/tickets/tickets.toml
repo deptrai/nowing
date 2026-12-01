@@ -1,0 +1,315 @@
+[[epic]]
+id = 1
+slug = "epic-identity-auth-workspace-rbac"
+title = "Identity, Auth & Workspace RBAC"
+description = "Đăng ký/đăng nhập/OAuth/PAT + workspace RBAC Owner/Editor/Viewer. **FRs:** FR-1,2,3,4,10."
+covers = ["R1", "R5", "R2", "R3", "R4"]
+
+[[epic]]
+id = 2
+slug = "epic-connectors"
+title = "Connectors"
+description = "Built-in scrapers + OAuth connectors + external MCP connectors; connectors là memory ingestion source. **FRs:** FR-6,7,8. **All 6 stories done:** 2.5 MCP toggle, 2.6 Indeed, 2.7 Walmart, 2.8 Amazon EU, 2.9 input validation, 2.10 Exa MCP (with citation ACs)."
+covers = ["R6", "R7", "R8", "R35"]
+
+[[epic]]
+id = 3
+slug = "epic-knowledge-base-long-term-memory"
+title = "Knowledge Base + Long-Term Memory"
+description = "_Đã DONE: 3.1 upload/index, 3.2 folders, 3.3 hybrid search, 3.4 citation panel, 3.5 AI-file-sort [REMOVED], 3.8 long-term memory storage/retrieval (FR-32, mig 177 + `memories_routes.py` + MCP)._ _Mới 2026-07-25 (readiness Nhóm 3): **3.13** first-run value (FR-40) · **3.14** memory injection bound (`AD-18`)._"
+covers = ["R141", "R142", "R143", "R144", "R147", "R148", "R149", "R37", "R38", "R39", "R3", "R40", "R41", "R42", "R43", "R44", "R36", "R125", "R79", "R118", "R119", "R120", "R85", "R87", "R164", "R165", "R166"]
+
+[[epic]]
+id = 4
+slug = "epic-chat-agents"
+title = "Chat & Agents"
+description = "Multi-agent runtime + memory tools + research continuity. **FRs:** FR-14,15,16,17 (+4.5, 4.6). **Open:** 4.7 pointer-based tabs `[ready-for-dev]`, 4.8d chat quality LLM-as-judge `[ready-for-dev]`."
+covers = ["R46", "R47", "R48", "R49", "R41", "R42", "R50", "R89"]
+
+[[epic]]
+id = 5
+slug = "epic-deliverables"
+title = "Deliverables"
+description = "Report/podcast/video/image. **FRs:** FR-21,22,23."
+covers = ["R51", "R52", "R53"]
+
+[[epic]]
+id = 6
+slug = "epic-automations"
+title = "Automations"
+description = "_Đã DONE: 6.1 triggers, 6.2 runs/retries, 6.3 agent_task._"
+covers = ["R54", "R55", "R56", "R57"]
+
+[[epic]]
+id = 7
+slug = "epic-multi-surface-clients"
+title = "Multi-surface Clients"
+description = "Web/desktop/extension/Obsidian/MCP. **FRs:** FR-25,26,27,28,29. **Open:** 7.4 dedicated connectors layout `[ready-for-dev]`."
+covers = ["R58", "R59", "R60", "R61", "R62"]
+
+[[epic]]
+id = 8
+slug = "epic-workspace-billing-usage-transparency"
+title = "Workspace Billing & Usage Transparency"
+description = "Token tracking, ví credit, dashboard usage, guardrail chi phí, docs/vision sync, admin UI cho global LLM model config, workspace limits, và PostHog analytics. **FRs:** FR-30, FR-31, **FR-41** *(mới)*. 8.10, 8.11, 8.12, 8.13 **done**. **Open:** 8.14 Usage & Credit Dashboard v2 — per-turn cost + auto-extract budget toggle `[ready-for-dev]` *(mới 2026-08-21 từ PRFAQ, UX-DR-PRFAQ-4; re-scope 2026-08-2"
+covers = ["R150", "R145", "R146", "R63", "R64", "R65", "R86", "R168", "R163"]
+
+[[epic]]
+id = 9
+slug = "epic-deep-research-ang-tin-cay"
+title = "Deep Research đáng tin cậy"
+description = "Người dùng research sâu được mà **không vỡ** khi engine chết (9.1a), **không treo** cả chat turn khi engine chậm (9.3, State A mặc định), và **trả đúng tiền** cho thứ mình dùng (9.2). **FRs:** FR-38 [DONE,P0], FR-24 [DONE,P0], FR-37 [DONE,P0, parser `done.usage.costDollars` + `done.usage.estimated` + `done.resolvedMode` (top-level canonical) + `promptTokens`/`completionTokens`/`totalTokens`/`model"
+covers = ["R150", "R68", "R69", "R70", "R71", "R88"]
+
+[[epic]]
+id = 10
+slug = "epic-connector-scraper-expansion"
+title = "Connector & Scraper Expansion"
+description = "Vietnam BĐS (batdongsan, chotot, muaban) + PostGIS spatial land zoning (`ONT`/`ODT`/`DGT`/`CX`). **Open:** 10.6–10.8."
+covers = ["R6"]
+
+[[epic]]
+id = 11
+slug = "epic-telegram-automation-bot"
+title = "Telegram Automation & Bot"
+description = "Notification, write-back, builder UI, inline keyboard, commands. **FRs:** FR-20 variants. **All done.**"
+covers = ["R56"]
+
+[[epic]]
+id = 12
+slug = "epic-hr-recruitment-vertical"
+title = "HR/Recruitment Vertical"
+description = "VietnamWorks, TopCV, ITviec, Indeed, LinkedIn Public Guest API (`seeMoreJobPostings`); job listing normalization/dedup/PII/ingest; saved searches + job market alerts. **Done:** 12.1–12.5, 12.4a–e (code merged; FR-43–47 marked `DONE` here, PRD status to be ratified in next `bmad-prd` pass). **Open:** 12.6, 12.9, 12.10."
+covers = ["R151", "R9", "R10", "R11", "R12", "R13"]
+
+[[epic]]
+id = 13
+slug = "epic-canonical-entity-storage-multi-domain-indexing"
+title = "Canonical Entity Storage & Multi-Domain Indexing"
+description = "Canonical index moved to `chainlens-research`; Nowing scrapers feed via `POST /v1/ingest/scraper`."
+covers = []
+
+[[epic]]
+id = 14
+slug = "epic-news-aggregation"
+title = "News Aggregation"
+description = "RSS feed integration, entity enrichment. **FR-49 re-scoped 2026-08-08:** Nowing feed/crawl infrastructure is done, but Nowing does not keep a local news index. News alerts/digest merged into Epic 6.11/6.12. **Done:** 14.1, 14.2a; **Blocked/Backlog:** 14.2b."
+covers = ["R9", "R15", "R16", "R17", "R18"]
+
+[[epic]]
+id = 15
+slug = "epic-financial-data"
+title = "Financial Data"
+description = "CafeF / Vietstock data. **FR-50 re-scoped 2026-08-08:** Nowing feed/crawl infrastructure is done, but Nowing does not keep a local financial index. Stock price alerts/financial trend merged into Epic 6.11/6.12. **Done:** 15.1, 15.1b, 15.2."
+covers = ["R9", "R15", "R16", "R17", "R18"]
+
+[[epic]]
+id = 16
+slug = "epic-company-directory"
+title = "Company Directory"
+description = "masothue.com company data, official business registry, national public procurement tenders. **FR-51 re-scoped 2026-08-08:** Nowing feed/crawl partially done (16.1, 16.5), but Nowing does not keep a local company index. Company alerts/timeline merged into Epic 6.11/6.12. **Done:** 16.1, 16.5; **Backlog:** 16.2."
+covers = ["R9", "R15", "R16", "R17", "R18"]
+
+[[epic]]
+id = 17
+slug = "epic-e-commerce-intelligence"
+title = "E-commerce Intelligence"
+description = "Lazada / Shopee / TikTok Shop product data. **FR-52 re-scoped 2026-08-08:** Nowing feed/crawl partially done (17.2), 17.1 and 17.5 blocked-by-external Medirus. Nowing does not keep a local product index. Price-drop alerts/competitor tracking merged into Epic 6.11. **Done:** 17.2; **Backlog/Blocked:** 17.1, 17.5. Governed by `architecture-shopee-ecommerce-2026-08-15`."
+covers = ["R9", "R15", "R16", "R17", "R18"]
+
+[[epic]]
+id = 18
+slug = "epic-vertical-client-platform"
+title = "Vertical Client Platform"
+description = "Public agent-chat endpoints, AgentConfig registry, client_id tenancy, cost traceability, rate limiting + RLS. **FR-56/57 [DONE] in PRD 2026-08-24.** **Done:** 18.1–18.8."
+covers = ["R22", "R23"]
+
+[[epic]]
+id = 20
+slug = "epic-nowing-ecosystem-integration"
+title = "Nowing Ecosystem Integration"
+description = "`NowingIngestService` + `to_chunks()`, gap-fill caller, `NowingPrivateProvider`, service-to-service auth. **Open:** none."
+covers = ["R24", "R25", "R26", "R27", "R28"]
+
+[[epic]]
+id = 21
+slug = "epic-lead-gen-intelligence-in-progress-umbrella"
+title = "Lead Gen Intelligence `[in-progress]` *(umbrella"
+description = "Umbrella / tracking epic cho hệ sinh thái săn lead: Lead Capture & Enrichment (E23), Multi-Channel Outreach & CRM (E24), Platform Admin & Multi-Tenant (E25), Autonomous Lead Missions / DSH (E26), SaaS Operations & Admin Analytics (E29). Chi tiết triển khai đã chuyển sang các epic con. **FRs:** FR-63–69, FR-80–88, FR-91. **Dependencies:** E10, E12, E22. _Tách 2026-08-29: epic con E23–E26/E29 nhận s"
+covers = ["R51", "R29", "R30", "R31", "R32", "R33", "R34", "R67", "R91", "R92", "R93", "R94", "R95", "R101", "R102", "R103"]
+
+[[epic]]
+id = 22
+slug = "epic-telegram-scraper-channel-ingestion-engine"
+title = "Telegram Scraper & Channel Ingestion Engine"
+description = "Public channel web preview, MTProto Userbot session pool, distributed mutex lock, FloodWait cooldown state machine, regex entity extractor, S3 media chunk streaming, realtime stream daemon, Alert Engine trigger, AI Agent tools. **Stories:** 22.1–22.3. Governed by `architecture-telegram-scraper-2026-08-15`."
+covers = ["R104", "R105", "R106", "R107", "R108", "R109", "R110", "R111", "R112", "R113"]
+
+[[epic]]
+id = 23
+slug = "epic-lead-capture-real-time-enrichment-automated-outreach"
+title = "Lead Capture, Real-Time Enrichment & Automated Outreach"
+description = "*Governed by Architecture Spine: `architecture-epic23-lead-infrastructure.md`* *Reviewed & Ratified: 2026-08-16 by Winston (Arch), Mary (BA), Sally (UX), Amelia (Dev), Murat (QA)*"
+covers = ["R31", "R32", "R67", "R92", "R93", "R114", "R115", "R116", "R117"]
+
+[[epic]]
+id = 24
+slug = "epic-enterprise-lead-conversion-automated-multi-channel-outreach"
+title = "Enterprise Lead Conversion, Automated Multi-Channel Outreach & Team CRM Ecosystem"
+description = "*Governed by Strategic Product Plan: 2026-08-16 by Mary (BA), Winston (Arch), Sally (UX), Amelia (Dev), Murat (QA)*"
+covers = ["R33", "R34", "R92", "R93"]
+
+[[epic]]
+id = 25
+slug = "epic-platform-administration-multi-tenant-operations"
+title = "Platform Administration & Multi-Tenant Operations"
+description = "*Governed by Strategic Architecture & Operations Plan: 2026-08-16 by Winston (Arch), John (PM), Sally (UX), Murat (QA)*"
+covers = ["R94", "R101", "R102", "R103", "R116"]
+
+[[epic]]
+id = 26
+slug = "epic-autonomous-lead-missions-deep-sales-research"
+title = "Autonomous Lead Missions & Deep Sales Research"
+description = "*Governed by Architecture Spine: `architecture-unified-nowing-chainlens-dsh-2026-08-17/ARCHITECTURE-SPINE.md` (AD-101 to AD-110) & BMAD Full-Spectrum Panel (Winston, John, Mary, Amelia, Murat, Sally, DevOps)*"
+covers = ["R29", "R30", "R96", "R97", "R98", "R99", "R100", "R91", "R95", "R116"]
+
+[[epic]]
+id = 27
+slug = "epic-full-stack-web-app-builder-instant-hosting-creative-studio"
+title = "Full-Stack Web App Builder, Instant Hosting & Creative Studio"
+description = "Cung cấp trọn bộ công cụ sáng tạo và sản xuất phần mềm tự hành gồm Web Builder deploy `*.apps.nowing.net`, công cụ chỉnh sửa trực quan Design View (Mark Tool), studio soạn thảo slide thuyết trình PPTX/Marp, và pipeline bóc tách ghi âm cuộc họp thành Action Items. **FRs:** FR-93 (Web App Builder & Instant Hosting), FR-94 (Design View Mark Tool & Presentation Studio). **ADs:** AD-113, AD-114."
+covers = ["R101", "R102", "R72", "R73"]
+
+[[epic]]
+id = 28
+slug = "epic-self-host-trust-data-portability-cloud-ga-legal-readiness"
+title = "Self-Host Trust, Data Portability & Cloud GA Legal Readiness"
+description = "Người dùng self-host và cloud có thể tin tưởng Nowing với research memory dài hạn: dữ liệu có thể xuất, được mã hóa, quản lý bởi policy rõ ràng, và self-host chạy trong <10 phút."
+covers = ["R141", "R151", "R152", "R153", "R154", "R143", "R148", "R121", "R122", "R123", "R124", "R125"]
+
+[[epic]]
+id = 29
+slug = "epic-saas-operations-advanced-admin-governance-analyst-workspace"
+title = "SaaS Operations, Advanced Admin Governance & Analyst Workspace"
+description = "Nowing nâng cấp từ single-tenant ops lên SaaS operations console: superadmin quản lý workspace/tenant, subscription tier/quota, bulk operations, audit; owner/admin/analyst có dashboard health/adoption và memory browser/research timeline."
+covers = ["R141", "R157", "R143", "R148", "R74", "R75", "R76", "R77", "R78"]
+
+[[epic]]
+id = 30
+slug = "epic-technical-debt"
+title = "Technical Debt"
+description = "Track and retire deferred correctness, reliability, and test-coverage issues from code reviews and Winston backlog audits that do not map to a single feature epic."
+covers = []
+
+[[epic]]
+id = 31
+slug = "epic-web-builder-container-isolation-ast-security-entitlements"
+title = "Web Builder Container Isolation, AST Security & Entitlements"
+description = "*Status: backlog.* Provides enterprise multi-tenant container isolation on Dokploy, AST security policy, and plan-tier entitlements."
+covers = []
+
+[[epic]]
+id = 32
+slug = "epic-browser-operator-runtime-interactive-takeover-cdp-lifecycle"
+title = "Browser Operator Runtime, Interactive Takeover & CDP Lifecycle"
+description = "*Status: backlog.* Provides live human takeover, session token validation, and robust CDP lifecycle hooks for browser automation."
+covers = []
+
+[[epic]]
+id = 33
+slug = "epic-enterprise-cryptographic-pii-vault-global-right-to-be-forgot"
+title = "Enterprise Cryptographic PII Vault & Global Right-to-be-Forgotten"
+description = "*Status: backlog.* Enterprise cryptographic key rotation, GDPR/Decree 13 superadmin purge, and transactional credit safety."
+covers = []
+
+[[epic]]
+id = 34
+slug = "epic-bi-directional-crm-synchronization-unified-channel-operation"
+title = "Bi-Directional CRM Synchronization & Unified Channel Operations"
+description = "*Status: backlog.* Enterprise two-way CRM deal pipelines, Telegram Userbot web administration, and dedicated CRM frontend tabs."
+covers = []
+
+[[epic]]
+id = 35
+slug = "epic-high-scale-ingestion-stream-resilience-algorithmic-deduplica"
+title = "High-Scale Ingestion, Stream Resilience & Algorithmic Deduplication"
+description = "*Status: backlog.* High-throughput stream recovery, sub-quadratic entity deduplication, and per-scraper ingest observability."
+covers = []
+
+[[epic]]
+id = 36
+slug = "epic-medirus-unified-connection-contract-nowing-side"
+title = "Medirus Unified Connection Contract (Nowing-side)"
+description = "*Status: backlog.* Governed by `ARCHITECTURE-SPINE.md` (AD-1..10, AD-SOC-1..11) and `spec-medirus-connection/SPEC.md` (CAP-1..6). Cross-repo: các yêu cầu phía Medirus được đặc tả trong `_bmad-output/planning-artifacts/MEDIRUS-REQUIREMENTS-2026-09-13.md` (nằm ngoài phạm vi epic này)."
+covers = []
+
+[[epic]]
+id = 37
+slug = "epic-nowing-revenue-engine-unified-outbound-workstation"
+title = "Nowing Revenue Engine — Unified Outbound Workstation"
+description = "*Status: in-progress.* Governed by `sprint-change-proposal-2026-09-17-phase-next-ai-sdr-impact-gap-analysis.md`, Market Research Deep-Recon (`market-dinh-gia-dung-luong-thi-truong-b2b-outbo-2026-09-17`), and Architectural Review (AD-115 to AD-121)."
+covers = ["R126", "R127", "R128", "R129", "R130", "R131", "R132"]
+
+[[epic]]
+id = 38
+slug = "epic-autonomous-voice-ai-sdr-telephony-workstation"
+title = "Autonomous Voice AI SDR & Telephony Workstation"
+description = "*Status: in-progress.* Governed by `_bmad-output/planning-artifacts/research/technical-market-deep-recon-epic-38-voice-ai-sdr.md` and Architectural Decisions (AD-122 to AD-129)."
+covers = ["R133", "R134", "R135", "R136", "R137", "R138", "R139", "R140"]
+
+[[epic]]
+id = 39
+slug = "epic-typed-decision-layer-jev-integration-new"
+title = "Typed-Decision Layer (Jev Integration) `[new]`"
+description = "**Source:** `_bmad-output/planning-artifacts/research/technical-typesafe-ai-jev-integration-2026-09-21/research.md` + `architecture-jev-decision-service-2026-09-21/ARCHITECTURE-SPINE.md`"
+covers = []
+
+[[epic]]
+id = 40
+slug = "epic-unified-scraper-gateway-trinity-pipeline-optimization-new"
+title = "Unified Scraper Gateway & Trinity Pipeline Optimization `[new]`"
+description = "**Source:** `_bmad-output/planning-artifacts/MASTER-INTEGRATION-PLAN-TRINITY-2026-09-24.md` **Architecture Invariants:** AD-1..11, AD-SOC-1..11 (`architecture-Nowing-2026-09-13`), AD-J1..J8 (`architecture-jev-decision-service-2026-09-21`), AD-101..110 (`architecture-unified-nowing-chainlens-dsh-2026-08-17`)."
+covers = []
+
+[[epic]]
+id = 41
+slug = "epic-websets-integration-new"
+title = "Websets Integration `[new]`"
+description = "**Source:** `_bmad-output/planning-artifacts/prds/PRD-ECOSYSTEM-TRINITY-ALIGNMENT.md` (§2.5 Websets Integration); upstream product spec: `chainlens-research/_bmad-output/planning-artifacts/epics.md` Epic 57 \"Websets — Dataset Builder\". **Upstream Status (verified 2026-10-10):** ChainLens `/v1/websets` REST surface is live — `apps/api/src/websets/` + `apps/worker/src/processors/webset-run.processor"
+covers = []
+
+[[epic]]
+id = 42
+slug = "epic-agent-experience-lead-pipeline-hardening-new"
+title = "Agent Experience & Lead Pipeline Hardening `[new]`"
+description = "**Source:** `ux-plan-agent-experience-improvements-2026-11-16.md` v4 (§1–8 lanes + §11 Invariants). Nguồn gốc: 2 case study thực chiến — campaign trầm hương qua Pi session (14 bugs found/fixed) và Hermes daingan-ops (sys.path.insert bypass + 46 browser calls tìm leads page)."
+covers = []
+
+[[epic]]
+id = 43
+slug = "epic-two-sided-campaignspec-supply-direction-stage-productized-ne"
+title = "Two-Sided CampaignSpec — Supply Direction (stage Productized) `[new]`"
+description = "`CampaignSpec` chạy được hai chiều — `direction=\"supply\"` (tôi cần tìm nhà cung cấp) cùng một engine/spec như `direction=\"demand\"` hiện tại, đúng thiết kế §10 ux-plan. Phase này chỉ gồm spec + validation + routing + supply criteria + intake tối thiểu; pool matching + shared corpus là phase riêng (chặng 3 Platform)."
+covers = []
+
+[[epic]]
+id = 44
+slug = "epic-lead-campaign-persistence-lead-campaigns-campaign-runs-campa"
+title = "Lead Campaign Persistence — `lead_campaigns`/`campaign_runs`/`campaign_leads` (stage Productized → cầu nối Platform) `[skeleton — tech review + analyst pass 2026-11-18]`"
+description = "Campaign trở thành durable first-class entity thay vì free-text `spec.name` — mọi launch/persist run được record vào `campaign_runs`, mọi lead attach campaign qua junction `campaign_leads(role)`, identity sống sót qua rename. Đây là unblock cho rate-limit/abuse guard (đã cắt khỏi Epic 43 vì thiếu durable counter store), recurring schedule (ScheduleConfig đang inert), per-run usage accounting, và m"
+covers = []
+
+[[epic]]
+id = 45
+slug = "epic-campaign-productization-list-detail-ui-lifecycle-schedule-pr"
+title = "Campaign Productization — list/detail UI + lifecycle + schedule (Productized, FE-led) [skeleton — tech review 4-lens applied 2026-11-18]"
+description = "Epic 44 ship backend persistence nhưng \"headless\" — list/detail page chưa tồn tại (`leads/campaigns/` chỉ có `new/`; `listCampaigns`/`getCampaign`/`pauseCampaign`/`updateCampaign` zero call sites ngoài `use-campaign-builder.ts`), và một lớp wire drift FE↔backend chưa ai nối. Epic này sống hóa surface: contract reconcile + list page + detail/run-history + lifecycle actions + schedule editor + brows"
+covers = []
+
+[[epic]]
+id = 46
+slug = "epic-platform-match-queue-platform-corpus-match-mode-pool-pay-per"
+title = "Platform Match Queue — `platform_corpus` + `match_mode='pool'` + pay-per-match (Platform stage) [skeleton — tech 4-lens 12 + analyst 8 + architect 7 + dev 10 findings, 2026-11-18]"
+description = "**Goal.** Mở 3 inert labels của Epic 43 thành pipeline thật — end-to-end. B2B business-public entities `visibility='poolable'` vật liệu hóa vào corpus dùng chung (`platform_b2b`); campaign `match_mode='pool'|'hybrid'` query corpus thay vì (hoặc cùng) scrape; match deliver về workspace buyer dưới dạng lead + `campaign_matches` row; charge **pay-per-match có SLA** (ux-plan §9: monetize seller side, "
+covers = []
+

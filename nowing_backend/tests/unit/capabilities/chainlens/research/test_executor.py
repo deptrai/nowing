@@ -53,7 +53,7 @@ def test_parse_sse_extracts_answer_and_sources():
             {
                 "type": "done",
                 "chatId": "chat-123",
-                "webUrl": "https://research.chainlens.net/c/chat-123",
+                "webUrl": "https://chainlens.net/c/chat-123",
             }
         )
     )
@@ -64,7 +64,7 @@ def test_parse_sse_extracts_answer_and_sources():
     assert output.sources[0].title == "Example"
     assert output.sources[0].url == "https://example.com"
     assert output.chat_id == "chat-123"
-    assert output.web_url == "https://research.chainlens.net/c/chat-123"
+    assert output.web_url == "https://chainlens.net/c/chat-123"
     assert output.status == "complete"
 
 

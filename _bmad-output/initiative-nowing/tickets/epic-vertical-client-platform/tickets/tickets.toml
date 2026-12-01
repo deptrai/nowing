@@ -1,0 +1,186 @@
+# Epic 18 — Vertical Client Platform
+
+[[entry]]
+id = 1
+type = "story"
+title = "Public Agent-Chat Endpoints"
+description = '''
+To create chat threads and send messages via public API,, để i can integrate Nowing chat into my application.
+
+Acceptance criteria (v6):
+- Given: a valid PAT and workspace membership, When: `POST /api/v1/workspaces/{workspace_id}/agent-chat/threads` is called, Then: a chat thread is created and returned with `thread_id` and `research_thread_id`.
+- Given: a valid PAT, When: `POST /api/v1/workspaces/{workspace_id}/agent-chat/threads/{thread_id}/messages` is called, Then: the message is processed by the chat agent and a response is returned.
+- Given: an invalid PAT or non-member, When: any public endpoint is called, Then: 401/403 is returned.
+- Given: a request with a malformed JSON body or missing required fields (`workspace_id`, `message`), When: processed, Then: 422 is returned with field-level errors.
+- Given: an invalid `agent_id` or a valid `agent_id` not allowed for this `client_id`, When: processed, Then: 404 is returned with a clear error message.
+- Given: an invalid `client_id` (not in PAT scope or not registered for this workspace), When: processed, Then: 400 is returned.
+- Given: a valid PAT, When: `POST /api/v1/workspaces/{workspace_id}/agent-chat/threads/{thread_id}/messages` is called and the chat service times out or is unavailable, Then: 503 is returned with `Retry-After` or a `partial` status frame, not 500.
+- Given: a `client_id` in the request, When: the chat processes, Then: all data access is filtered by `client_id`.
+- Given: rate limit is exceeded, When: the endpoint is called, Then: 429 is returned with `Retry-After` header.
+- Given: a PAT is presented, When: authorized, Then: the token's allowed `workspace_id` (and optional `client_id`/`agent_id` scopes from AD-29) are enforced server-side; client-supplied IDs cannot escalate scope.
+- Given: every public call, When: completed or rejected, Then: an audit log records actor, workspace, client, agent, route, status and run id without storing message PII bodies by default.
+
+_Kỹ thuật: `app/routes/agent_chat_routes.py`, PAT auth middleware, rate limiter. **AD-29** (public agent-chat surface). **Prerequisite:** AD-13 ResearchThread linkage; if not yet accepted, the endpoint returns 503 for auto-link and falls back to `research_thread_id = null` with a clear warning._
+'''
+verify = "a chat thread is created and returned with `thread_id` and `research_thread_id`"
+covers = ["R22", "R23"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "18-1-public-agent-chat-endpoints"
+
+[[entry]]
+id = 2
+type = "story"
+title = "NewChatRequest Extension"
+description = '''
+To include `agent_id`, `client_id`, and `platform_metadata` in chat requests,, để my agent is configured per client and context is forwarded correctly.
+
+Acceptance criteria (v6):
+- Given: a chat request with `agent_id`, When: it is processed, Then: the system loads the corresponding `AgentConfig` and injects `system_instructions` into the prompt.
+- Given: a chat request with `client_id`, When: it is processed, Then: all memory recall and storage is tagged with `client_id`.
+- Given: `platform_metadata` in the request, When: it is processed, Then: the metadata is forwarded to the chat prompt context.
+- Given: no `agent_id`, When: the request is processed, Then: the default Nowing chat agent is used (backward compatible).
+- Given: `agent_id` or `client_id` is missing from `AgentConfig`, or the request contains invalid `platform_metadata`, When: the chat request is processed, Then: it returns 400/404 with a clear field error and only falls back to the default agent when `agent_id` is absent.
+
+_Kỹ thuật: Extend `NewChatRequest` schema in `app/schemas/new_chat.py`. **AD-29** + **AD-30**._
+'''
+verify = "the system loads the corresponding `AgentConfig` and injects `system_instructions` into the prompt"
+covers = ["R22", "R23"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "18-2-newchatrequest-extension"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Agent Registry"
+description = '''
+To register agents with custom system prompts and tool configurations,, để different vertical clients can have specialized chat agents.
+
+Acceptance criteria (v6):
+- Given: the migration runs, When: complete, Then: an `agent_configs` table exists with fields: `id`, `client_id`, `name`, `system_instructions`, `enabled_tools`, `disabled_tools`, `model_name`, `citations_enabled`, `is_active`.
+- Given: the seed script runs, When: complete, Then: `bdsai-listing-assistant` is seeded as the first agent.
+- Given: an `agent_id` is provided in a chat request, When: processed, Then: the system loads the corresponding `AgentConfig` or returns 404 if not found.
+- Given: `AgentConfig` is global (not workspace-scoped), When: same agent is used across workspaces, Then: the same config applies.
+
+_Kỹ thuật: `app/db.py` (AgentConfig model), Alembic migration (number assigned at implement time), seed script. **AD-30**. UX (đã lưu trữ): `_bmad-output/planning-artifacts/ux-designs/archive/ux-Nowing-2026-07-22-superseded/ux-contract-agent-registry.md`; UX chuẩn hiện tại: `ux-Nowing-2026-08-15`._
+'''
+verify = "an `agent_configs` table exists with fields: `id`, `client_id`, `name`, `system_instructions`, `enabled_tools`, `disabled_tools`, `model_name`, `citations_enabled`, `is_active`"
+covers = ["R22", "R23"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "18-3-agent-registry"
+
+[[entry]]
+id = 4
+type = "story"
+title = "AgentConfig Prompt Injection"
+description = '''
+Agent-specific system instructions injected into the chat prompt,, để my client gets a specialized agent experience.
+
+Acceptance criteria (v6):
+- Given: a chat request with `agent_id`, When: the chat flow starts, Then: `AgentConfig.system_instructions` is prepended to the default system prompt.
+- Given: an `agent_id` with `enabled_tools`, When: the chat agent selects tools, Then: only tools in the allowlist are available.
+- Given: no `agent_id`, When: the request is processed, Then: the default Nowing chat agent is used (backward compatible).
+- Given: `agent_id` points to a disabled or non-existent `AgentConfig`, When: the chat flow starts, Then: it returns 404 `agent_not_found` and uses the default Nowing chat agent.
+
+_Kỹ thuật: chat orchestrator — load config, inject prompt, filter tools. **AD-30**._
+'''
+verify = "`AgentConfig.system_instructions` is prepended to the default system prompt"
+covers = ["R22", "R23"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "18-4-agentconfig-prompt-injection"
+
+[[entry]]
+id = 5
+type = "story"
+title = "ResearchThread Auto-Linkage"
+description = '''
+Chat threads to be automatically linked to ResearchThreads,, để memory is properly isolated and contextual across sessions.
+
+Acceptance criteria (v6):
+- Given: a chat thread is created with `agent_id`, When: the thread is created, Then: a new `ResearchThread` is auto-created and linked.
+- Given: the ResearchThread is created, When: the API response is returned, Then: it includes `research_thread_id`.
+- Given: memories are extracted from the chat, When: stored, Then: they are tagged with `research_thread_id`.
+- Given: chat thread creation fails because `agent_id` is invalid or the workspace lacks permission, When: the API processes the request, Then: it returns 400/403 with a clear error and does not create an orphan `ResearchThread`.
+
+_Kỹ thuật: `app/routes/agent_chat_routes.py` — auto-create ResearchThread, update response schema. **AD-13** + **AD-29**. **Prerequisite:** AD-13 ResearchThread linkage accepted; if not, the response omits `research_thread_id` and logs `research_thread_link_degraded`._
+'''
+verify = "a new `ResearchThread` is auto-created and linked"
+covers = ["R22", "R23"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "18-5-researchthread-auto-linkage"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Memory Tagging + RAG Filter"
+description = '''
+Memories tagged with `client_id`/`agent_id` and RAG recall to hard-filter by tenant,, để one client's data never leaks into another client's chat.
+
+Acceptance criteria (v6):
+- Given: a memory is created from a chat with `client_id`, When: it is stored, Then: the memory row has `client_id` set.
+- Given: a recall query with `client_id`, When: the RAG system searches, Then: only memories with matching `client_id` are returned (hard filter, not boost).
+- Given: a recall query without `client_id`, When: it is processed, Then: only memories with `client_id = NULL` (Nowing-internal) are returned.
+- Given: `client_id` is missing from the request or the tenant RLS context is not set, When: RAG recall runs, Then: it returns an empty result set and logs `tenant_filter_missing` instead of leaking memory across tenants.
+
+_Kỹ thuật: Alembic migration for memory tenant tags, update `app/retriever/`. **AD-31**, NFR-MULTI-1. **Prerequisite:** AD-31 tenancy design accepted; ACs are conditional on `AD-31_accepted=true`._
+'''
+verify = "the memory row has `client_id` set"
+covers = ["R22", "R23"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "18-6-memory-tagging-rag-filter"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Cost Traceability"
+description = '''
+To attribute costs to my users and listings,, để i can track and bill for Nowing usage.
+
+Acceptance criteria (v6):
+- Given: a chat request with `external_metadata` (listing_id, broker_id, user_id), When: it is processed, Then: the `TokenUsage` row stores the metadata.
+- Given: a `client_id`, When: querying TokenUsage, Then: cost reports can be generated per client per day.
+- Given: an `X-Run-Id` header in the response, When: the client receives it, Then: they can correlate costs with their internal records.
+- Given: `external_metadata` is missing required fields (`listing_id`, `broker_id`, `user_id`) or the `TokenUsage` cost is `null`, When: the chat request completes, Then: the row is marked `invalid` and queued for manual reconciliation.
+
+_Kỹ thuật: Alembic migration for TokenUsage/Run external_metadata, update `app/services/token_tracking_service.py`. **AD-29** cost attribution; FR-37 patterns reused. Not AD-28._
+'''
+verify = "the `TokenUsage` row stores the metadata"
+covers = ["R69"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "18-7-cost-traceability"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Rate Limiting + Tenant Isolation"
+description = '''
+Rate limits enforced per workspace and per client,, để no single client can degrade service for others.
+
+Acceptance criteria (v6):
+- Given: a public chat endpoint is called, When: the rate limit is exceeded, Then: 429 is returned with a `Retry-After` header.
+- Given: a PAT is validated, When: the request is processed, Then: the PostgreSQL RLS context is set (`SET LOCAL app.current_client_id`).
+- Given: RLS is active, When: any query runs, Then: rows are filtered by `client_id` automatically.
+- Given: a request with a valid PAT but no `client_id` in a workspace that requires one, When: the rate limiter or RLS check runs, Then: the request is rejected with 403 and does not reach the database.
+
+_Kỹ thuật: Middleware in `app/middleware/tenant_context.py`, rate limiter with Redis. **AD-29** + **AD-31**, NFR-MULTI-1. **Prerequisite:** AD-31 composite RLS design accepted; if AD-31 is not yet accepted, this story is conditional and may be split into an AD-31 prerequisite plus implementation story._
+'''
+verify = "429 is returned with a `Retry-After` header"
+covers = ["R22", "R23"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "18-8-rate-limiting-tenant-isolation"
+

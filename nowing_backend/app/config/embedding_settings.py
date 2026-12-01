@@ -37,6 +37,10 @@ def build_embedding_kwargs(
     if embedding_base_url and _supports_embedding_api_base(embedding_model):
         embedding_kwargs["api_base"] = embedding_base_url
 
+    embedding_dimensions = _clean_env_value(environ.get("EMBEDDING_DIMENSIONS"))
+    if embedding_dimensions and _supports_embedding_api_base(embedding_model):
+        embedding_kwargs["dimensions"] = int(embedding_dimensions)
+
     azure_openai_endpoint = _clean_env_value(environ.get("AZURE_OPENAI_ENDPOINT"))
     azure_openai_api_key = _clean_env_value(environ.get("AZURE_OPENAI_API_KEY"))
 

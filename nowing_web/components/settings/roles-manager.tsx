@@ -211,6 +211,14 @@ const getCategoryConfig = (
 	},
 });
 
+// System role descriptions arrive from the backend in English; map known
+// system roles to localized strings, custom roles keep their own description.
+const SYSTEM_ROLE_DESC_KEYS: Record<string, string> = {
+	owner: "roles_sys_owner_desc",
+	editor: "roles_sys_editor_desc",
+	viewer: "roles_sys_viewer_desc",
+};
+
 const ACTION_LABELS: Record<string, string> = {
 	create: "Create",
 	read: "Read",
@@ -488,7 +496,7 @@ function RolesContent({
 						onClick={handleOpenCreate}
 						className="gap-2 bg-white text-black hover:bg-accent hover:text-accent-foreground dark:bg-white dark:text-black"
 					>
-						Create Custom Role
+						{t("roles_create_custom_btn")}
 					</Button>
 				</div>
 			)}
@@ -550,18 +558,21 @@ function RolesContent({
 											<span className="font-medium text-sm">{role.name}</span>
 											{role.is_system_role && (
 												<span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-medium">
-													System
+													{t("roles_system_badge")}
 												</span>
 											)}
 											{role.is_default && (
 												<span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-medium">
-													Default
+													{t("roles_default_badge")}
 												</span>
 											)}
 										</div>
 										{role.description && (
 											<p className="text-xs text-muted-foreground mt-0.5 truncate">
-												{role.description}
+												{role.is_system_role &&
+												SYSTEM_ROLE_DESC_KEYS[role.name?.toLowerCase()]
+													? t(SYSTEM_ROLE_DESC_KEYS[role.name.toLowerCase()])
+													: role.description}
 											</p>
 										)}
 									</div>
@@ -724,7 +735,7 @@ function PermissionsEditor({
 	onToggleCategory: (category: string) => void;
 	templateBaseline?: string[] | null;
 }) {
-	const t = useTranslations("layout");
+	const t = useTranslations("settings");
 	const tRoles = useTranslations("roles");
 	const [expandedCategories, setExpandedCategories] = useState<string[]>([]);
 

@@ -126,8 +126,10 @@ function DigitWheel({
 	}, [ySpring, endY, onSettled, isRolling]);
 
 	return (
-		<div style={{ height: itemSize, overflow: "hidden" }}> // pi-lens-ignore: ast-grep:inline-styles -- height driven by itemSize prop
-			<motion.div style={{ y: ySpring }}> // pi-lens-ignore: ast-grep:inline-styles -- framer-motion MotionValue must be passed via style
+		<div style={{ // pi-lens-ignore: ast-grep:inline-styles -- height driven by itemSize prop
+			height: itemSize, overflow: "hidden" }}>
+			<motion.div style={{ // pi-lens-ignore: ast-grep:inline-styles -- framer-motion MotionValue must be passed via style
+				y: ySpring }}>
 				{sequence.map((item) => (
 					<div
 						key={item.id}

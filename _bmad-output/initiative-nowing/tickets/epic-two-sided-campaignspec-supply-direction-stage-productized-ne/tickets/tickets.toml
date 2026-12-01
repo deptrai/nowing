@@ -1,0 +1,157 @@
+# Epic 43 — Two-Sided CampaignSpec — Supply Direction (stage Productized) `[new]`
+
+[[entry]]
+id = 1
+type = "story"
+title = "CampaignSpec direction fields + AD-5 joint validation matrix"
+description = '''
+- **Given** `nowing_backend/app/lead_intelligence/campaign/schemas.py` `CampaignSpec`, **When** thêm 5 field `direction: Literal["demand","supply"]="demand"`, `match_mode: Literal["mine","pool","hybrid"]="mine"`, `supply_criteria: SupplyCriteria|None`, `corpus_scope: Literal["workspace","platform_b2
+
+Acceptance criteria (v6):
+- Given: `nowing_backend/app/lead_intelligence/campaign/schemas.py` `CampaignSpec`, When: thêm 5 field `direction: Literal["demand","supply"]="demand"`, `match_mode: Literal["mine","pool","hybrid"]="mine"`, `supply_criteria: SupplyCriteria|None`, `corpus_scope: Literal["workspace","platform_b2b"]="workspace"`, `visibility: Literal["private","poolable"]="private"`, Then: mọi spec demand-shaped hiện tại (payload thiếu field mới) vẫn parse qua `from_payload`/`model_validate` không lỗi (CampaignSpec không persisted — "backward" nghĩa là demand path không đổi hành vi).
+- And: `SupplyCriteria{categories: list[str] (min_length=1), locations: list[str] (min_length=1), require_tax_id: bool=True, min_rating: float=0.0 (ge=0.0,le=5.0), require_verified: bool=False}` là nested model riêng.
+- And: `model_validator(mode="after")` reject đầy đủ các ô (pin bằng bảng truth-table, mỗi ô = case parametrize riêng):
+  - `direction="supply"` + `supply_criteria=None` → 422.
+  - `direction="demand"` + `supply_criteria` set → 422 (vô nghĩa).
+  - `match_mode` `pool|hybrid` (mọi direction) → 422 trỏ platform phase.
+  - `corpus_scope="platform_b2b"` → 422 gated.
+  - `direction="supply"` + `categories` hoặc `locations` rỗng → 422.
+  - `direction="supply"` + `icp_criteria` non-default → 422 (demand-shaped field không trộn) — pin phép so sánh: `spec.icp_criteria != ICPCriteria()` (instance tương đương default, vd `ICPCriteria(target_categories=[], min_fit_score=0.0)` từ executor cũ, PHẢI pass).
+  - `direction="supply"` + `signal_triggers`/`intent_tags` non-empty → 422 (demand-shaped).
+  - `direction="supply"` + `target_sources` explicit → **cho phép** (user override routing; post-filter vẫn áp) — documented, có test.
+  - `direction="demand"` + supply fields khác (`visibility` khác "private" cũng hợp lệ — visibility là nhãn inert).
+- And: `from_campaign_create_input`/`from_payload` không bị phá — FE payload cũ không gửi field mới vẫn pass.
+- And: unit test matrix: mọi ô trong bảng + bounds `SupplyCriteria` (min_rating <0 / >5, categories=[], locations=[]) pin bằng `pytest.mark.parametrize` — không ô nào silently pass.
+- **Implementation notes:** validation tập trung `model_validator(mode="after")` trên `CampaignSpec`, không rải check ở routes/orchestrator. Ước: nhỏ.
+'''
+verify = "mọi spec demand-shaped hiện tại (payload thiếu field mới) vẫn parse qua `from_payload`/`model_validate` không lỗi (CampaignSpec không persisted — \"backward\" nghĩa là demand path không đổi hành vi)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "43-1-campaignspec-direction-fields-ad-5-joint-validatio"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Direction-aware adapter resolution (`_for_spec` + `_for_campaign` + query builder)"
+description = '''
+- **Given** `adapters/registry.py` `resolve_adapters_for_spec` (:139) và wrapper `resolve_adapters_for_campaign` (:680), **When** `spec.direction == "supply"`, **Then**:
+
+Acceptance criteria (v6):
+- Given: `adapters/registry.py` `resolve_adapters_for_spec` (:139) và wrapper `resolve_adapters_for_campaign` (:680), When: `spec.direction == "supply"`, Then:
+  - Adapter base thêm capability `supply_eligible: bool = False`; chỉ `enterprise` (masothue) + `muasamcong` set `True` trong phase này (decision: giữ muasamcong — tender notices bị `require_tax_id` default lọc ra khỏi corpus, documented trade-off).
+  - Nhánh supply trong `resolve_adapters_for_spec` **luôn trả kết quả** (không bao giờ fall-through sang demand heuristics/list-all): match `supply_eligible` adapters theo keyword `supply_criteria.categories`; không match → trả **toàn bộ supply_eligible** (enterprise + muasamcong).
+  - `resolve_adapters_for_campaign` propagate direction → nhánh supply skip ranking công thức icp (vert/location score demand-shaped); supply ordering = **thứ tự registration cố định** (`list(self._adapters)` filtered `supply_eligible` — KHÔNG đọc `priority` đã bị demand run mutate, ordering deterministic giữa các run) — và KHÔNG mutate `priority`/`lead_quota` trên shared adapter instances trong nhánh supply.
+  - Query synthesis cho supply phải vá **cả hai** seam (pin):
+    1. `_build_query_for_adapter` (planner — chỉ dùng cho preflight `/campaigns/plan`): `direction="supply"` build từ `spec.query` hoặc `supply_criteria.categories + locations`; không đọc `icp_criteria` (đã reject ở 43.1).
+    2. `effective_query` trong `execute_multi_source_lead_gen` (`lead_gen_orchestrator.py:546` — đường execute thật, route `/run` truyền `query=""`): khi `direction="supply"` và `spec.query` rỗng → synthesize `categories + locations` ngay tại orchestrator (không nên masothue/muasamcong chạy query rỗng → 0 leads).
+  - Đọc `direction` phải handle cả dict spec (duck-typing wrapper nhận `dict`): `spec.get("direction") if isinstance(spec, dict) else getattr(spec, "direction", "demand")` — pin test chỉ truyền object hoặc cả hai.
+  - Các icp pre-filter nào chạy trên đường orchestrator phải no-op khi supply (post-filter supply xử lý riêng — story 43.3).
+- And: `direction="demand"` → resolution y hệt hiện tại (bit-for-bit — regression test pin expected adapter set cho các ICP fixture cũ, cả wrapper).
+- And: explicit `target_sources` vẫn thắng mọi auto-resolution ở cả hai direction (documented escape hatch).
+- And: supply resolution không bao giờ trả demand adapters (batdongsan/chotot/shopee/social/telegram/news/websets/job_market/vn_jobs/vietnamworks/muaban_bds) — fail-closed, có test pin "query vô nghĩa vẫn chỉ trả supply_eligible".
+- **Implementation notes:** thêm nhánh direction ở đầu `_for_spec` + propagate qua `_for_campaign`; KHÔNG refactor hàm. Ước: vừa.
+'''
+verify = "- Adapter base thêm capability `supply_eligible: bool = False`; chỉ `enterprise` (masothue) + `muasamcong` set `True` trong phase này (decision: giữ muasamcong — tender notices bị `require_tax_id` default lọc ra khỏi corpus, documented trade-off)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "43-2-direction-aware-adapter-resolution-for-spec-for-ca"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Post-filter supply tại persist seam + NormalizedLead `rating`/`verified`"
+description = '''
+- **Given** execution path `execute_and_persist`/`execute_multi_source_lead_gen` trong `lead_gen_orchestrator.py` (nơi build `lead_dicts` trước `ingest_batch` — KHÔNG phải `LeadGenPlanner`/preflight preview), **When** `direction="supply"`, **Then** post-filter chạy tại seam đó:
+
+Acceptance criteria (v6):
+- Given: execution path `execute_and_persist`/`execute_multi_source_lead_gen` trong `lead_gen_orchestrator.py` (nơi build `lead_dicts` trước `ingest_batch` — KHÔNG phải `LeadGenPlanner`/preflight preview), When: `direction="supply"`, Then: post-filter chạy tại seam đó:
+  - `require_tax_id=True` → drop lead thiếu `tax_id` (counter `filtered_no_tax_id`).
+  - `min_rating>0` → drop khi `lead.rating` có giá trị và < min; `rating is None` → giữ lại + counter `unrated_kept` (field mới — mặc định adapters không trả).
+  - `require_verified=True` → chỉ giữ `verified is True` (None → drop, strict).
+  - Sparse-identity guard: supply lead phải có `company_name` hoặc `tax_id`, thiếu cả hai → drop (`filtered_sparse_identity` — ngăn merge rác vào HMAC fallback "Doanh nghiệp").
+  - `outside_locations` guard: lead không match `supply_criteria.locations` → drop (`filtered_outside_locations`) — tái dùng `evaluate_hierarchical_location_match` trên `lead.city`/`address` (nhất quán với form 43.5 bắt buộc locations; masothue/muasamcong không tự lọc).
+- And: `NormalizedLead` (`adapters/base.py`) được mở rộng `rating: float|None = None` + `verified: bool|None = None` (deliverable của story này — không phải aspirational); `enterprise` adapter set `verified=True` khi record từ registry masothue; adapter khác có thể để None.
+- And: counters filter đậu trong `LeadGenOrchestratorResult`/result meta (implementer pin field chính xác — observability, không nuốt leads âm thầm).
+- And: demand path không chạy post-filter này (guard `direction=="supply"`).
+- **Implementation notes:** một chỗ filter duy nhất tại persist seam; không rải vào adapters. Ước: vừa.
+'''
+verify = "post-filter chạy tại seam đó:"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "43-3-post-filter-supply-tai-persist-seam-normalizedlead"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Lead role + visibility tagging cho supply campaign"
+description = '''
+- **Given** supply campaign ingest qua `LeadBatchService.ingest_batch` (AD-1 funnel), **When** leads persist, **Then** `extra_metadata` mang `{"campaign_direction":"supply","lead_role":"supplier","campaign_key":<spec.name>,"visibility":<spec.visibility>}` — `campaign_key` pin = `spec.name` (không un
+
+Acceptance criteria (v6):
+- Given: supply campaign ingest qua `LeadBatchService.ingest_batch` (AD-1 funnel), When: leads persist, Then: `extra_metadata` mang `{"campaign_direction":"supply","lead_role":"supplier","campaign_key":<spec.name>,"visibility":<spec.visibility>}` — `campaign_key` pin = `spec.name` (không unique — documented; 2 campaign trùng tên share lineage, accepted).
+- And: `client_id` semantics không đổi (AD-4) — role không encode vào client_id.
+- And: demand campaign không ghi `lead_role` (diff tối thiểu).
+- And: `visibility="poolable"` được ghi làm declaration label trên `extra_metadata` — KHÔNG gây side-effect (test pin: poolable ≠ private ở storage, nhưng không corpus nào nhận).
+- And: accepted limitations ghi vào spec/docstring: (a) role tag là single-key last-write-wins — cùng entity qua campaign supply lẫn demand → role của lần ingest sau thắng (junction `campaign_leads(role)` deferred); (b) dedupe key `(workspace_id, value_hmac)` không chứa `tax_id` — hai pháp nhân trùng tên khác MST vẫn merge một row (mitigated: `require_tax_id` giữ tax_id của entity merge, accepted).
+- **Implementation notes:** tag tại điểm orchestrator gọi ingest — không sửa `ingest_batch`. Junction table `campaign_leads(role)` ghi deferred-work. Ước: nhỏ.
+'''
+verify = "`extra_metadata` mang `{\"campaign_direction\":\"supply\",\"lead_role\":\"supplier\",\"campaign_key\":<spec.name>,\"visibility\":<spec.visibility>}` — `campaign_key` pin = `spec.name` (không unique — documented; 2 campaign trùng tên share lineage, accepted)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "43-4-lead-role-visibility-tagging-cho-supply-campaign"
+
+[[entry]]
+id = 5
+type = "story"
+title = "FE intake \"Tìm nhà cung cấp\" + wire contract direction"
+description = '''
+- **Given** campaign create flow hiện có (`from_campaign_create_input` seam), **When** thêm lựa chọn "Tìm nhà cung cấp" (supply), **Then**:
+
+Acceptance criteria (v6):
+- Given: campaign create flow hiện có (`from_campaign_create_input` seam), When: thêm lựa chọn "Tìm nhà cung cấp" (supply), Then:
+  - **Wire contract (pin):** payload chứa `direction: "supply"` + `supply_criteria: {categories, locations, min_rating, require_tax_id, require_verified}` ở **top-level** của campaign create input; `from_campaign_create_input`/`from_payload` được mở rộng đọc đúng key (dispatch: có `direction`/`supply_criteria` → nhánh supply; thiếu → demand như cũ).
+  - Form hỏi: `categories` (multi-select/text), `locations`, free-text `query` (optional — feed `spec.query`), `min_rating`, `require_tax_id` (default on + ghi chú "áp dụng khi tìm pháp nhân có MST"), `require_verified`.
+  - `from_campaign_create_input` nhánh supply derive `location_profile` từ `supply_criteria.locations[0]` (province đầu tiên) — giữ preflight coverage + location telemetry có nghĩa (không để `None` → mọi adapter hiện 0.6 nationwide).
+  - Validation client-side khớp server (categories/locations không rỗng khi supply → hiển thị lỗi thay vì 422 thô).
+- And: demand flow hiện tại không đổi UI/UX.
+- And: sau submit: user thấy pre-flight `CampaignPlanResponse` (sources route supply-side) trước khi launch — cùng flow demand.
+- And: i18n vi/en đầy đủ.
+- **Implementation notes:** reuse campaign create screens hiện có — thêm mode selector + subset fields, không build trang riêng. Ước: vừa.
+'''
+verify = "- **Wire contract (pin):** payload chứa `direction: \"supply\"` + `supply_criteria: {categories, locations, min_rating, require_tax_id, require_verified}` ở **top-level** của campaign create input; `from_campaign_create_input`/`from_payload` được mở rộng đọc đúng key (dispatch: có `direction`/`supply_"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "43-5-fe-intake-tim-nha-cung-cap-wire-contract-direction"
+
+[[entry]]
+id = 6
+type = "story"
+title = "E2E supply campaign — enterprise/masothue path thật"
+description = '''
+- **Given** dev stack + PAT/session auth, **When** submit `CampaignSpec{direction:"supply", supply_criteria:{categories:["nhà phân phối"], locations:["Khánh Hòa"], require_tax_id:true}}` (vertical legal-entity — KHÔNG dùng BĐS vì cá nhân không có MST), **Then** supply adapters resolve = `supply_elig
+
+Acceptance criteria (v6):
+- Given: dev stack + PAT/session auth, When: submit `CampaignSpec{direction:"supply", supply_criteria:{categories:["nhà phân phối"], locations:["Khánh Hòa"], require_tax_id:true}}` (vertical legal-entity — KHÔNG dùng BĐS vì cá nhân không có MST), Then: supply adapters resolve = `supply_eligible` set (enterprise + muasamcong — KHÔNG batdongsan/chotot/Maps), leads persist qua `ingest_batch` với auto-table + `extra_metadata.lead_role="supplier"` + `campaign_key`.
+- And: `require_tax_id` filter chứng minh: leads thiếu MST bị drop (counter `filtered_no_tax_id` trong result).
+- And: demand campaign regression: chạy lại campaign demand cũ → adapter set + outcome không đổi (không silent break).
+- And: joint-validation e2e: POST spec `match_mode="pool"` → 422; `direction="supply"` thiếu `supply_criteria` → 422 — không chạm orchestrator.
+- And: PAT path verify (`leads:write` scope — AI-42.4 unified seam).
+- **Implementation notes:** Ước: vừa. (Runtime smoke trên dev trước khi close story, như e2e epic 42.)
+'''
+verify = "supply adapters resolve = `supply_eligible` set (enterprise + muasamcong — KHÔNG batdongsan/chotot/Maps), leads persist qua `ingest_batch` với auto-table + `extra_metadata.lead_role=\"supplier\"` + `campaign_key`"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "43-6-e2e-supply-campaign-enterprise-masothue-path-that"
+

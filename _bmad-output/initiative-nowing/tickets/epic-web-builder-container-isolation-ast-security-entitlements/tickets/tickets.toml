@@ -1,0 +1,72 @@
+# Epic 31 — Web Builder Container Isolation, AST Security & Entitlements
+
+[[entry]]
+id = 1
+type = "story"
+title = "Dokploy Multi-Tenant Container Resource Constraints (Cgroup CPU/Memory) & Network Isolation"
+description = '''
+Deployed user web app containers to be constrained by Cgroup CPU and memory quotas and placed in isolated Docker networks,, để no single user application can exhaust server resources or inspect other tenant containers on Dokploy.
+
+Acceptance criteria (v6):
+- Given: a web app container deploy request on Dokploy, When: the service starts the container, Then: it specifies explicit `nano_cpus` and `memory_bytes` limits from workspace tier config.
+- And: the container is placed on an isolated bridge network with no ingress access to the internal Docker daemon or backend databases.
+'''
+verify = "it specifies explicit `nano_cpus` and `memory_bytes` limits from workspace tier config"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "31-1-dokploy-multi-tenant-container-resource-constraint"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Strict CNAME DNS/Ingress Ownership Verification"
+description = '''
+To attach custom CNAME domains to my published web apps,, để my end-users see my branded domain with validated SSL certificates.
+
+Acceptance criteria (v6):
+- Given: a user inputs a custom CNAME, When: DNS verification runs, Then: the backend checks TXT ownership token before configuring Traefik/Caddy routes.
+- And: requests to unverified domains are rejected with HTTP 400.
+'''
+verify = "the backend checks TXT ownership token before configuring Traefik/Caddy routes"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "31-2-strict-cname-dns-ingress-ownership-verification"
+
+[[entry]]
+id = 3
+type = "story"
+title = "AST Static-Eval Policy for Dynamic JSX Expression Matching in Mark Tool"
+description = '''
+The Mark Tool to match elements whose className uses dynamic template literals or utility expressions,, để i can highlight and mutate components using modern CSS-in-JS or clsx patterns.
+
+Acceptance criteria (v6):
+- Given: a JSX AST with dynamic class expressions, When: the mark tool evaluates elements, Then: it applies a safe static-eval policy to resolve static string concatenations.
+'''
+verify = "it applies a safe static-eval policy to resolve static string concatenations"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "31-3-ast-static-eval-policy-for-dynamic-jsx-expression"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Entitlement-driven Presentation Studio Format Selection from Chat Entry Points"
+description = '''
+My chat slash/chip commands to select PPTX or Marp format based on plan entitlements,, để higher-tier workspaces get native PowerPoint export while free workspaces receive Markdown slides.
+
+Acceptance criteria (v6):
+- Given: a user triggers presentation generation via chat mode, When: the workspace plan is resolved, Then: the input schema auto-selects PPTX or Marp according to the workspace tier entitlement.
+'''
+verify = "the input schema auto-selects PPTX or Marp according to the workspace tier entitlement"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "31-4-entitlement-driven-presentation-studio-format-sele"
+

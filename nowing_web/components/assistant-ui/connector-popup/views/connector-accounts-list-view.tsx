@@ -73,7 +73,7 @@ export const ConnectorAccountsListView: FC<ConnectorAccountsListViewProps> = ({
 				);
 				if (!response.ok) {
 					const data = await response.json().catch(() => ({}));
-					toast.error(data.detail ?? "Failed to initiate re-authentication.");
+					toast.error(data.detail ?? t("asst_reauth_failed"));
 					return;
 				}
 				const data = await response.json();
@@ -84,7 +84,7 @@ export const ConnectorAccountsListView: FC<ConnectorAccountsListViewProps> = ({
 					window.location.reload();
 				}
 			} catch {
-				toast.error("Failed to initiate re-authentication.");
+				toast.error(t("asst_reauth_failed"));
 			} finally {
 				setReauthingId(null);
 			}

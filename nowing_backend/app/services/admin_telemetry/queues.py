@@ -90,8 +90,20 @@ class QueueTelemetryMixin:
         if _is_redis_broker(broker_url):
             try:
                 redis_client = aioredis.from_url(broker_url, socket_connect_timeout=2)
-                async for key in redis_client.scan_iter(match="celery*"):
-                    discovered_queues.add(key.decode())
+                candidates = [
+                    key.decode() async for key in redis_client.scan_iter(match="celery*")
+                ]
+                # ``celery*`` also matches result-backend keys
+                # (``celery-task-meta-<uuid>``, kombu bindings), which are not
+                # queues. Real Celery queues are Redis lists.
+                if candidates:
+                    async with redis_client.pipeline(transaction=False) as pipe:
+                        for key in candidates:
+                            pipe.type(key)
+                        key_types = await pipe.execute()
+                    for key, key_type in zip(candidates, key_types):
+                        if key_type in ("list", b"list"):
+                            discovered_queues.add(key)
                 await redis_client.aclose()
             except Exception as exc:  # Redis discovery best-effort; discovered set may stay empty
                 logger.warning("Redis queue discovery failed: %s", exc)

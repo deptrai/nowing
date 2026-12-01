@@ -1,0 +1,164 @@
+# Epic 38 — Autonomous Voice AI SDR & Telephony Workstation
+
+[[entry]]
+id = 1
+type = "story"
+title = "LiveKit SIP Gateway & Kamailio Media Infrastructure"
+description = '''
+To deploy Kamailio SBC and LiveKit SIP Gateway bridging Vietnamese telco SIP trunks to WebRTC SFU,, để telephony audio streams convert to real-time WebRTC audio tracks with sub-5ms internal transport latency.
+
+Acceptance criteria (v6):
+- Given: SIP Trunking UDP from VN Telco (Viettel/VNPT/FPT/CMC) with G.711 A-law (PCMA 8kHz), When: incoming/outgoing call is initiated, Then: Kamailio SBC verifies anti-fraud and relays SIP signaling to LiveKit SIP Gateway.
+- And: LiveKit SIP Gateway automatically creates a LiveKit Room `call_<session_uuid>` upon receiving SIP `INVITE`.
+- And: bidirectional codec transcoding between G.711a 8kHz and WebRTC Opus 48kHz executes with no audible distortion.
+- And: internal routing latency between SBC, SIP Gateway, and Media Server SFU measures $P99 < 3$ms.
+'''
+verify = "Kamailio SBC verifies anti-fraud and relays SIP signaling to LiveKit SIP Gateway"
+covers = ["R133"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "38-1-livekit-sip-gateway-kamailio-media-infrastructure"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Voice Agent Worker Runtime với Silero VAD & Micro-clause Streaming"
+description = '''
+An Asyncio Python Voice Agent Worker connected to LiveKit rooms executing streaming STT, LLM, and TTS with local filler audio injection,, để conversational voice round-trip latency stays below 800ms perceived latency.
+
+Acceptance criteria (v6):
+- Given: an active LiveKit room, When: Voice Agent Worker joins as participant, Then: it reads/writes audio tracks via `livekit-agents` SDK.
+- And: Silero VAD v5 running on ONNX C++ Runtime processes 30ms audio frames with speech start/stop detection within 180ms - 220ms.
+- And: WebSocket audio streaming to FPT.AI / Deepgram STT yields partial transcripts with final sentence emitted within 40ms of VAD endpoint.
+- And: Micro-clause Token Accumulator forwards LLM tokens to Cartesia Sonic / Vbee TTS on first punctuation or 3–5 tokens.
+- And: Local Filler Audio ("Dạ vâng anh...", "Dạ em hiểu...") injects within 80ms of silence if LLM first token is not yet ready per AD-123.
+'''
+verify = "it reads/writes audio tracks via `livekit-agents` SDK"
+covers = ["R134"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "38-2-voice-agent-worker-runtime-voi-silero-vad-micro-cl"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Anti-False-Interruption & Multi-tier Barge-in Engine (Ducking + KWS)"
+description = '''
+Natural conversation interruption where the bot smoothly ducks volume on customer speech and ignores short backchannels,, để speech flows smoothly without awkward cutoffs from background traffic noise or coughing.
+
+Acceptance criteria (v6):
+- Given: bot audio output, When: the first 400ms plays, Then: Barge-in Lockout Guard suppresses VAD triggers to prevent acoustic echo cancellation leaks.
+- And: when speech probability $P \ge 0.88$ is detected during bot playback, the bot volume ducks by -14dB rather than halting abruptly.
+- And: local Keyword Spotting (KWS) evaluates utterances $< 280$ms: short backchannels ("ừ", "dạ", "vâng") restore bot volume to 0dB without interrupting dialogue.
+- And: when customer speech exceeds 280ms with semantic intent, the bot sends a 40ms SIP Silence Packet, cancels pending LLM/TTS asyncio tasks, and logs the truncated utterance for conversational context continuity.
+'''
+verify = "Barge-in Lockout Guard suppresses VAD triggers to prevent acoustic echo cancellation leaks"
+covers = ["R135"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "38-3-anti-false-interruption-multi-tier-barge-in-engine"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Telephony Compliance Gate, National DNC 5656 & Curfew Scheduler"
+description = '''
+An automated telephony pre-flight gate enforcing National DNC 5656 registry, business hour curfews, and instant voice opt-out,, để 100% of automated outbound calls comply strictly with Decree 91/2020/NĐ-CP and Decree 13/2023/NĐ-CP.
+
+Acceptance criteria (v6):
+- Given: outbound call queue dispatch, When: current time is outside 09:00–11:30 or 13:30–17:00 ICT, or is Saturday/Sunday/National Holiday, Then: Curfew Scheduler blocks dispatch.
+- And: Frequency Cap enforces a hard maximum of 1 call attempt per 24 hours per E.164 phone number.
+- And: `DncComplianceService` queries the National 5656 DNC list (HMAC hash); if matched, the call is canceled with reason `DNC_NATIONAL_BLOCKED` and credits refunded.
+- And: the call automatically plays a mandatory call-recording notification in the first 3 seconds.
+- And: customer verbal rejection ("không có nhu cầu", "đừng gọi nữa") or DTMF 0/9 triggers immediate call termination within 2 seconds and permanent suppression in `WorkspaceDncRecord`.
+'''
+verify = "Curfew Scheduler blocks dispatch"
+covers = ["R136"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "38-4-telephony-compliance-gate-national-dnc-5656-curfew"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Telecom Signal Classifier, AMD & Dead-air Watchdog Engine"
+description = '''
+Automated answering machine detection, telco ringback classification, and dead-air watchdogs,, để voicemail greetings and silent connections are dropped in under 4 seconds to preserve telco budget.
+
+Acceptance criteria (v6):
+- Given: outbound call pickup, When: Answering Machine Detection (AMD) identifies telco IVR or voicemail audio in the first 3 seconds, Then: it terminates the call via SIP `BYE` within $< 4$ seconds.
+- And: Dead-air Watchdog monitors post-answer silence: if silent for 3 seconds, prompts "Alo, anh/chị nghe rõ không ạ?"; if still silent for another 3 seconds, terminates before 8 seconds.
+- And: an absolute hard ceiling of 180 seconds (3 minutes) is enforced for all outbound SDR calls.
+- And: 1-second Redis worker heartbeat ensures media gateway forcibly tears down SIP call if worker RTP stream disconnects for $> 5$ seconds.
+'''
+verify = "it terminates the call via SIP `BYE` within $< 4$ seconds"
+covers = ["R137"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "38-5-telecom-signal-classifier-amd-dead-air-watchdog-en"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Dynamic DID & Voice Brandname Multi-tenant BYO-SIP Architecture"
+description = '''
+To configure custom SIP credentials, provision Day-1 fixed DID numbers, and register official Voice Brandnames,, để recipient screens display my verified corporate caller ID.
+
+Acceptance criteria (v6):
+- Given: Workspace Settings `/dashboard/[workspace_id]/telephony`, When: admin inputs SIP trunk credentials (domain, port, username, password), Then: credentials are encrypted with AES-256-GCM in PII Vault.
+- And: Day-1 Instant Onboarding provisions a verified fixed DID (024/028-7xxx) allowing immediate warm-lead calling without waiting for telco brandname approval.
+- And: the UI provides a formal Voice Brandname registration portal forwarding business license and Decree 91 Form 01 to telco aggregator APIs.
+- And: In-flight Anti-Spam Circuit Breaker halts the workspace campaign if calls $< 5$s exceed 40% or user spam complaints exceed 6%.
+'''
+verify = "credentials are encrypted with AES-256-GCM in PII Vault"
+covers = ["R138"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "38-6-dynamic-did-voice-brandname-multi-tenant-byo-sip-a"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Outbound Trigger Engine: Speed-to-Lead & Hiring Radar Integration"
+description = '''
+Automated voice calls triggered within 5 minutes of prospect mini-pitch interaction or upon hiring surge detection,, để leads are contacted at the exact moment of peak buying intent.
+
+Acceptance criteria (v6):
+- Given: a prospect viewing `pitch.nowing.ai` for $> 45$ seconds (Epic 37.6), When: Speed-to-Lead trigger evaluates, Then: it initiates an outbound AI SDR call within 5 minutes during business hours.
+- And: when Intent Radar (Story 37.1) detects $\ge 3$ new relevant job postings within 48 hours, a contextual qualification mission is queued.
+- And: prospect context (company name, contact name, job title, viewed pitch sections) is injected into the Agent System Prompt before dialing.
+- And: post-call pipeline automatically dispatches summary and action items to Zalo ZNS / Zalo Co-pilot (Story 37.4) and creates a CRM deal timeline activity.
+'''
+verify = "it initiates an outbound AI SDR call within 5 minutes during business hours"
+covers = ["R139"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "38-7-outbound-trigger-engine-speed-to-lead-hiring-radar"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Voice Billing, Realtime Metering & QA Scorecard"
+description = '''
+Call duration metered in 6s+1s blocks, automated 10-second hang-up credit protection, and post-call LLM QA scorecards,, để call charges are transparent and conversation quality is audited automatically.
+
+Acceptance criteria (v6):
+- Given: an outbound call dispatch, When: initiated, Then: 7.500 VNĐ (3-minute buffer = 7.5 credits) is soft-locked in Nowing Wallet; calls are rejected if balance is insufficient.
+- And: calls terminated in $< 10$ seconds are 100% refunded under Hang-up Protection up to 15% of campaign volume per AD-129.
+- And: completed calls are billed at 2.500 VNĐ/minute (2.5 credits) calculated on standard viễn thông 6s + 1s blocks.
+- And: post-call Celery task `process_post_call_analytics` generates structured Call Summary, BANT qualification status, and QA Score (1–100) recorded in CRM timeline.
+'''
+verify = "7.500 VNĐ (3-minute buffer = 7.5 credits) is soft-locked in Nowing Wallet; calls are rejected if balance is insufficient"
+covers = ["R140"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "38-8-voice-billing-realtime-metering-qa-scorecard"
+

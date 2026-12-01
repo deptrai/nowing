@@ -1,0 +1,1466 @@
+diff --git a/nowing_web/app/dashboard/[workspace_id]/client-layout.tsx b/nowing_web/app/dashboard/[workspace_id]/client-layout.tsx
+index 54fc9d000..52140d878 100644
+--- a/nowing_web/app/dashboard/[workspace_id]/client-layout.tsx
++++ b/nowing_web/app/dashboard/[workspace_id]/client-layout.tsx
+@@ -43,6 +43,7 @@ export function DashboardClientLayout({
+ 	} = useAtomValue(llmSetupStatusAtomFamily(Number(workspaceId)));
+ 
+ 	const isOnboardingPage = pathname?.includes("/onboard");
++	const isConnectorsPage = pathname?.includes("/connectors");
+ 	const isWorkspaceReady = activeWorkspaceId === workspaceId;
+ 
+ 	const isReady = setupStatus?.status === "ready";
+@@ -169,7 +170,7 @@ export function DashboardClientLayout({
+ 				initialPlaygroundSidebarCollapsed={initialPlaygroundSidebarCollapsed}
+ 			>
+ 				{children}
+-				<ConnectorIndicator showTrigger={false} />
++				{!isConnectorsPage && <ConnectorIndicator showTrigger={false} />}
+ 			</LayoutDataProvider>
+ 		</DocumentUploadDialogProvider>
+ 	);
+diff --git a/nowing_web/app/dashboard/[workspace_id]/connectors/page.tsx b/nowing_web/app/dashboard/[workspace_id]/connectors/page.tsx
+new file mode 100644
+index 000000000..f8fcda5b7
+--- /dev/null
++++ b/nowing_web/app/dashboard/[workspace_id]/connectors/page.tsx
+@@ -0,0 +1,15 @@
++import type { Metadata } from "next";
++import { ConnectorsPage } from "@/components/connectors/connectors-page";
++
++export const metadata: Metadata = {
++	title: "Integrations",
++};
++
++interface ConnectorsPageParams {
++	params: Promise<{ workspace_id: string }>;
++}
++
++export default async function ConnectorsRoute({ params }: ConnectorsPageParams) {
++	const { workspace_id } = await params;
++	return <ConnectorsPage workspaceId={workspace_id} />;
++}
+diff --git a/nowing_web/components/assistant-ui/thread.tsx b/nowing_web/components/assistant-ui/thread.tsx
+index 65f28b74e..1dd0054ac 100644
+--- a/nowing_web/components/assistant-ui/thread.tsx
++++ b/nowing_web/components/assistant-ui/thread.tsx
+@@ -44,7 +44,10 @@ import {
+ 	clearPremiumAlertForThreadAtom,
+ 	premiumAlertByThreadAtom,
+ } from "@/atoms/chat/premium-alert.atom";
+-import { connectorDialogOpenAtom } from "@/atoms/connector-dialog/connector-dialog.atoms";
++import {
++	connectorDialogOpenAtom,
++	importConnectorRequestAtom,
++} from "@/atoms/connector-dialog/connector-dialog.atoms";
+ import { connectorsAtom } from "@/atoms/connectors/connector-query.atoms";
+ import { membersAtom } from "@/atoms/members/members-query.atoms";
+ import { llmSetupStatusAtomFamily } from "@/atoms/model-connections/model-connections-query.atoms";
+@@ -81,6 +84,7 @@ import {
+ 	DropdownMenuContent,
+ 	DropdownMenuItem,
+ 	DropdownMenuPortal,
++	DropdownMenuSeparator,
+ 	DropdownMenuSub,
+ 	DropdownMenuSubContent,
+ 	DropdownMenuSubTrigger,
+@@ -97,6 +101,7 @@ import {
+ 	getToolDisplayName,
+ 	getToolIcon,
+ } from "@/contracts/enums/toolIcons";
++import type { SearchSourceConnector } from "@/contracts/types/connector.types";
+ import { useBatchCommentsPreload } from "@/hooks/use-comments";
+ import { useCommentsSync } from "@/hooks/use-comments-sync";
+ import { useMediaQuery } from "@/hooks/use-media-query";
+@@ -104,6 +109,7 @@ import { useElectronAPI } from "@/hooks/use-platform";
+ import { useScraperCapabilities } from "@/hooks/use-scraper-capabilities";
+ import { captureDisplayToPngDataUrl } from "@/lib/chat/display-media-capture";
+ import { getMentionDocKey } from "@/lib/chat/mention-doc-key";
++import { groupConnectorsByType } from "@/lib/connectors/group-connectors-by-type";
+ import { slideoutOpenedTickAtom } from "@/lib/layout-events";
+ import { findPlatform, type PlaygroundPlatform } from "@/lib/playground/catalog";
+ import { getWorkspaceIdNumber } from "@/lib/route-params";
+@@ -1098,6 +1104,8 @@ const ComposerAction: FC<ComposerActionProps> = ({
+ }) => {
+ 	const mentionedDocuments = useAtomValue(mentionedDocumentsAtom);
+ 	const setConnectorDialogOpen = useSetAtom(connectorDialogOpenAtom);
++	const setImportRequest = useSetAtom(importConnectorRequestAtom);
++	const router = useRouter();
+ 	const [toolsPopoverOpen, setToolsPopoverOpen] = useState(false);
+ 	const [openConnectorSubmenu, setOpenConnectorSubmenu] = useState<string | null>(null);
+ 	const [expandedConnectorGroups, setExpandedConnectorGroups] = useState<Set<string>>(
+@@ -1234,10 +1242,43 @@ const ComposerAction: FC<ComposerActionProps> = ({
+ 									<Upload className="size-4" />
+ 									Upload Files
+ 								</DropdownMenuItem>
+-								<DropdownMenuItem onSelect={() => setConnectorDialogOpen(true)}>
+-									<Unplug className="size-4" />
+-									MCP Connectors
+-								</DropdownMenuItem>
++								<DropdownMenuSub>
++									<DropdownMenuSubTrigger>
++										<Unplug className="size-4" />
++										MCP Connectors
++									</DropdownMenuSubTrigger>
++									<DropdownMenuPortal>
++										<DropdownMenuSubContent className="w-56 max-h-64 overflow-y-auto">
++											{groupConnectorsByType((connectors ?? []) as SearchSourceConnector[]).map(
++												(group) => (
++													<DropdownMenuItem
++														key={group.connectorType}
++														onSelect={() =>
++															setImportRequest({ connectorType: group.connectorType, mode: "auto" })
++														}
++													>
++														{getConnectorIcon(group.connectorType, "size-4 shrink-0")}
++														<span className="flex-1 truncate">{group.title}</span>
++														{group.connectors.length > 1 && (
++															<span className="text-xs text-muted-foreground">
++																{group.connectors.length}
++															</span>
++														)}
++													</DropdownMenuItem>
++												)
++											)}
++											<DropdownMenuSeparator />
++											<DropdownMenuItem
++												onSelect={() => {
++													if (workspaceId) router.push(`/dashboard/${workspaceId}/connectors`);
++												}}
++											>
++												<Plus className="size-4" />
++												Browse all integrations
++											</DropdownMenuItem>
++										</DropdownMenuSubContent>
++									</DropdownMenuPortal>
++								</DropdownMenuSub>
+ 								<DropdownMenuItem onSelect={() => setToolsPopoverOpen(true)}>
+ 									<Settings2 className="size-4" />
+ 									Manage Tools
+@@ -1454,10 +1495,43 @@ const ComposerAction: FC<ComposerActionProps> = ({
+ 								<Camera className="h-4 w-4" />
+ 								Take a screenshot
+ 							</DropdownMenuItem>
+-							<DropdownMenuItem onSelect={() => setConnectorDialogOpen(true)}>
+-								<Unplug className="h-4 w-4" />
+-								MCP Connectors
+-							</DropdownMenuItem>
++							<DropdownMenuSub>
++								<DropdownMenuSubTrigger>
++									<Unplug className="h-4 w-4" />
++									MCP Connectors
++								</DropdownMenuSubTrigger>
++								<DropdownMenuPortal>
++									<DropdownMenuSubContent className="w-56 max-h-64 overflow-y-auto">
++										{groupConnectorsByType((connectors ?? []) as SearchSourceConnector[]).map(
++											(group) => (
++												<DropdownMenuItem
++													key={group.connectorType}
++													onSelect={() =>
++														setImportRequest({ connectorType: group.connectorType, mode: "auto" })
++													}
++												>
++													{getConnectorIcon(group.connectorType, "size-4 shrink-0")}
++													<span className="flex-1 truncate">{group.title}</span>
++													{group.connectors.length > 1 && (
++														<span className="text-xs text-muted-foreground">
++															{group.connectors.length}
++														</span>
++													)}
++												</DropdownMenuItem>
++											)
++										)}
++										<DropdownMenuSeparator />
++										<DropdownMenuItem
++											onSelect={() => {
++												if (workspaceId) router.push(`/dashboard/${workspaceId}/connectors`);
++											}}
++										>
++											<Plus className="size-4" />
++											Browse all integrations
++										</DropdownMenuItem>
++									</DropdownMenuSubContent>
++								</DropdownMenuPortal>
++							</DropdownMenuSub>
+ 							<DropdownMenuSub
+ 								open={toolsPopoverOpen}
+ 								onOpenChange={(open) => {
+diff --git a/nowing_web/components/connectors/connector-detail-pane.tsx b/nowing_web/components/connectors/connector-detail-pane.tsx
+new file mode 100644
+index 000000000..d41df085c
+--- /dev/null
++++ b/nowing_web/components/connectors/connector-detail-pane.tsx
+@@ -0,0 +1,241 @@
++"use client";
++
++import { useAtomValue } from "jotai";
++import { Loader2, TriangleAlert } from "lucide-react";
++import { useMemo } from "react";
++import { connectorsAtom } from "@/atoms/connectors/connector-query.atoms";
++import { statusInboxItemsAtom } from "@/atoms/inbox/status-inbox.atom";
++import { ConnectorConnectView } from "@/components/assistant-ui/connector-popup/connector-configs/views/connector-connect-view";
++import { ConnectorEditView } from "@/components/assistant-ui/connector-popup/connector-configs/views/connector-edit-view";
++import {
++	COMPOSIO_CONNECTORS,
++	LIVE_CONNECTOR_TYPES,
++	OAUTH_CONNECTORS,
++} from "@/components/assistant-ui/connector-popup/constants/connector-constants";
++import { useConnectorDialog } from "@/components/assistant-ui/connector-popup/hooks/use-connector-dialog";
++import { useIndexingConnectors } from "@/components/assistant-ui/connector-popup/hooks/use-indexing-connectors";
++import { ConnectorAccountsListView } from "@/components/assistant-ui/connector-popup/views/connector-accounts-list-view";
++import { YouTubeCrawlerView } from "@/components/assistant-ui/connector-popup/views/youtube-crawler-view";
++import { Button } from "@/components/ui/button";
++import { getConnectorIcon } from "@/contracts/enums/connectorIcons";
++import type { SearchSourceConnector } from "@/contracts/types/connector.types";
++import { isConnectorIndexingMetadata } from "@/contracts/types/inbox.types";
++import { useConnectorsSync } from "@/hooks/use-connectors-sync";
++import { getConnectorTypeDisplay } from "@/lib/connectors/utils";
++import { cn } from "@/lib/utils";
++
++interface ConnectorDetailPaneProps {
++	connectorType: string;
++	workspaceId: string;
++	onBack: () => void;
++}
++
++export function ConnectorDetailPane({
++	connectorType,
++	workspaceId,
++	onBack,
++}: ConnectorDetailPaneProps) {
++	// Reuse the full connector dialog hook — it handles all view routing
++	// (connect/edit/accounts) and mutations. The dialog itself is hidden on
++	// the connectors page (client-layout.tsx: `!isConnectorsPage`), so
++	// `isOpen` being true has no visible effect.
++	const hook = useConnectorDialog();
++
++	const { data: queryConnectors } = useAtomValue(connectorsAtom);
++	const { connectors: syncConnectors } = useConnectorsSync(workspaceId);
++	const connectors = useMemo<SearchSourceConnector[]>(
++		() =>
++			syncConnectors.length > 0
++				? syncConnectors
++				: ((queryConnectors ?? []) as SearchSourceConnector[]),
++		[syncConnectors, queryConnectors]
++	);
++
++	const statusInboxItems = useAtomValue(statusInboxItemsAtom);
++	const { indexingConnectorIds } = useIndexingConnectors(connectors, statusInboxItems);
++
++	const groupConnectors = useMemo(
++		() => connectors.filter((c) => c.connector_type === connectorType),
++		[connectors, connectorType]
++	);
++
++	const accountCount = groupConnectors.length;
++	const title = getConnectorTypeDisplay(connectorType);
++	const isFailed = useMemo(() => {
++		const failed = new Set<number>();
++		for (const item of statusInboxItems) {
++			if (item.type !== "connector_indexing") continue;
++			const metadata = isConnectorIndexingMetadata(item.metadata) ? item.metadata : null;
++			if (!metadata) continue;
++			if (metadata.status === "failed" || metadata.error_message) {
++				failed.add(metadata.connector_id);
++			}
++		}
++		return groupConnectors.some((c) => failed.has(c.id));
++	}, [statusInboxItems, groupConnectors]);
++	const isSyncing = groupConnectors.some((c) => indexingConnectorIds.has(c.id));
++
++	// Derive the active view from hook state — same priority as connector-popup.tsx
++	const renderView = () => {
++		if (hook.isYouTubeView && hook.workspaceId) {
++			return (
++				<YouTubeCrawlerView workspaceId={hook.workspaceId} onBack={hook.handleBackFromYouTube} />
++			);
++		}
++
++		if (hook.viewingAccountsType) {
++			return (
++				<ConnectorAccountsListView
++					connectorType={hook.viewingAccountsType.connectorType}
++					connectorTitle={hook.viewingAccountsType.connectorTitle}
++					connectors={connectors.filter(
++						(c) => c.connector_type === hook.viewingAccountsType?.connectorType
++					)}
++					indexingConnectorIds={indexingConnectorIds}
++					onBack={hook.handleBackFromAccountsList}
++					onManage={hook.handleStartEdit}
++					onAddAccount={() => {
++						const oauthConnector =
++							OAUTH_CONNECTORS.find(
++								(c) => c.connectorType === hook.viewingAccountsType?.connectorType
++							) ||
++							COMPOSIO_CONNECTORS.find(
++								(c) => c.connectorType === hook.viewingAccountsType?.connectorType
++							);
++						if (oauthConnector) hook.handleConnectOAuth(oauthConnector);
++					}}
++				/>
++			);
++		}
++
++		if (hook.connectingConnectorType) {
++			return (
++				<ConnectorConnectView
++					connectorType={hook.connectingConnectorType}
++					onSubmit={(formData: Parameters<typeof hook.handleSubmitConnectForm>[0]) =>
++						hook.handleSubmitConnectForm(formData, () => {})
++					}
++					onBack={hook.handleBackFromConnect}
++					isSubmitting={hook.isCreatingConnector}
++				/>
++			);
++		}
++
++		if (hook.editingConnector) {
++			return (
++				<ConnectorEditView
++					connector={{
++						...hook.editingConnector,
++						config: hook.connectorConfig || hook.editingConnector.config,
++						name: hook.editingConnector.name,
++						last_indexed_at:
++							connectors.find((c) => c.id === hook.editingConnector?.id)?.last_indexed_at ??
++							hook.editingConnector.last_indexed_at,
++					}}
++					startDate={hook.startDate}
++					endDate={hook.endDate}
++					periodicEnabled={hook.periodicEnabled}
++					frequencyMinutes={hook.frequencyMinutes}
++					enableVisionLlm={hook.enableVisionLlm}
++					isSaving={hook.isSaving}
++					isDisconnecting={hook.isDisconnecting}
++					isIndexing={indexingConnectorIds.has(hook.editingConnector.id)}
++					workspaceId={hook.workspaceId?.toString()}
++					onStartDateChange={hook.setStartDate}
++					onEndDateChange={hook.setEndDate}
++					onPeriodicEnabledChange={hook.setPeriodicEnabled}
++					onFrequencyChange={hook.setFrequencyMinutes}
++					onEnableVisionLlmChange={hook.setEnableVisionLlm}
++					onSave={() => hook.handleSaveConnector(() => {})}
++					onDisconnect={() => hook.handleDisconnectConnector(() => {})}
++					onBack={hook.handleBackFromEdit}
++				/>
++			);
++		}
++
++		// Default: show connector header + connect CTA (0 accounts) or accounts summary
++		return (
++			<div className="mt-8 flex flex-col items-center gap-4">
++				{accountCount === 0 ? (
++					<>
++						<p className="text-sm text-muted-foreground">
++							{LIVE_CONNECTOR_TYPES.has(connectorType as never)
++								? "This connector requires OAuth authentication."
++								: "Configure this connector to start importing data."}
++						</p>
++						<Button
++							onClick={() => {
++								const def =
++									OAUTH_CONNECTORS.find((c) => c.connectorType === connectorType) ||
++									COMPOSIO_CONNECTORS.find((c) => c.connectorType === connectorType);
++								if (def) {
++									hook.handleConnectOAuth(def);
++								} else {
++									hook.handleConnectNonOAuth(connectorType);
++								}
++							}}
++						>
++							Connect {title}
++						</Button>
++					</>
++				) : (
++					<Button onClick={() => hook.handleViewAccountsList(connectorType, title)}>
++						View {accountCount} {accountCount === 1 ? "account" : "accounts"}
++					</Button>
++				)}
++			</div>
++		);
++	};
++
++	return (
++		<div className="flex h-full flex-col p-5">
++			<Button
++				variant="ghost"
++				size="sm"
++				className="mb-4 w-fit -ml-2 text-muted-foreground hover:text-foreground"
++				onClick={onBack}
++			>
++				← Back to catalog
++			</Button>
++
++			<div className="flex items-start gap-4">
++				<div
++					className={cn(
++						"flex h-14 w-14 items-center justify-center rounded-xl border shrink-0",
++						"bg-slate-400/5 dark:bg-white/5 border-slate-400/5 dark:border-white/5"
++					)}
++				>
++					{getConnectorIcon(connectorType, "size-7")}
++				</div>
++				<div className="flex-1 min-w-0">
++					<div className="flex items-center gap-2">
++						<h2 className="text-lg font-semibold leading-tight truncate">{title}</h2>
++						{isSyncing && (
++							<span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
++								<Loader2 className="size-3 animate-spin" />
++								Syncing
++							</span>
++						)}
++						{isFailed && (
++							<span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-medium text-destructive">
++								<TriangleAlert className="size-3" />
++								Failed
++							</span>
++						)}
++					</div>
++					<p className="mt-1 text-sm text-muted-foreground">
++						{accountCount > 0 ? (
++							<span>
++								{accountCount} {accountCount === 1 ? "account" : "accounts"} connected
++							</span>
++						) : (
++							<span>Not connected</span>
++						)}
++					</p>
++				</div>
++			</div>
++
++			<div className="mt-6 flex-1 overflow-y-auto">{renderView()}</div>
++		</div>
++	);
++}
+diff --git a/nowing_web/components/connectors/connector-rail.tsx b/nowing_web/components/connectors/connector-rail.tsx
+new file mode 100644
+index 000000000..be667323d
+--- /dev/null
++++ b/nowing_web/components/connectors/connector-rail.tsx
+@@ -0,0 +1,128 @@
++"use client";
++
++import { useAtomValue } from "jotai";
++import { Loader2, TriangleAlert } from "lucide-react";
++import { useMemo } from "react";
++import { statusInboxItemsAtom } from "@/atoms/inbox/status-inbox.atom";
++import { connectorsAtom } from "@/atoms/connectors/connector-query.atoms";
++import { useIndexingConnectors } from "@/components/assistant-ui/connector-popup/hooks/use-indexing-connectors";
++import { Button } from "@/components/ui/button";
++import { Spinner } from "@/components/ui/spinner";
++import { getConnectorIcon } from "@/contracts/enums/connectorIcons";
++import { isConnectorIndexingMetadata } from "@/contracts/types/inbox.types";
++import type { SearchSourceConnector } from "@/contracts/types/connector.types";
++import { useConnectorsSync } from "@/hooks/use-connectors-sync";
++import { groupConnectorsByType, type ConnectorGroup } from "@/lib/connectors/group-connectors-by-type";
++import { cn } from "@/lib/utils";
++
++interface ConnectorRailProps {
++	workspaceId: string;
++	selectedType?: string | null;
++	isLoading?: boolean;
++	onSelect: (connectorType: string) => void;
++}
++
++function useLiveConnectors(workspaceId: string) {
++	const { data: queryConnectors } = useAtomValue(connectorsAtom);
++	const { connectors: syncConnectors, loading: syncLoading } = useConnectorsSync(workspaceId);
++
++	return useMemo<SearchSourceConnector[]>(() => {
++		if (syncConnectors.length > 0) return syncConnectors;
++		return (queryConnectors ?? []) as SearchSourceConnector[];
++	}, [syncConnectors, queryConnectors]);
++}
++
++function useConnectorHealth(connectors: SearchSourceConnector[]) {
++	const statusInboxItems = useAtomValue(statusInboxItemsAtom);
++	const { indexingConnectorIds } = useIndexingConnectors(connectors, statusInboxItems);
++
++	const failedConnectorIds = useMemo(() => {
++		const failed = new Set<number>();
++		for (const item of statusInboxItems) {
++			if (item.type !== "connector_indexing") continue;
++			const metadata = isConnectorIndexingMetadata(item.metadata) ? item.metadata : null;
++			if (!metadata) continue;
++			if (metadata.status === "failed" || metadata.error_message) {
++				failed.add(metadata.connector_id);
++			}
++		}
++		return failed;
++	}, [statusInboxItems]);
++
++	return { indexingConnectorIds, failedConnectorIds };
++}
++
++export function ConnectorRail({ workspaceId, selectedType, isLoading, onSelect }: ConnectorRailProps) {
++	const connectors = useLiveConnectors(workspaceId);
++	const { indexingConnectorIds, failedConnectorIds } = useConnectorHealth(connectors);
++
++	const groups = useMemo(() => groupConnectorsByType(connectors), [connectors]);
++
++	const getHealth = (group: ConnectorGroup): "syncing" | "failed" | "ok" => {
++		const ids = new Set(group.connectors.map((c) => c.id));
++		for (const id of ids) {
++			if (failedConnectorIds.has(id)) return "failed";
++		}
++		for (const id of ids) {
++			if (indexingConnectorIds.has(id)) return "syncing";
++		}
++		return "ok";
++	};
++
++	if (isLoading && !connectors.length) {
++		return (
++			<div className="flex h-full w-full flex-col items-center justify-center p-4 text-center">
++				<Spinner size="sm" className="mb-2 text-muted-foreground" />
++				<p className="text-xs text-muted-foreground">Loading connectors…</p>
++			</div>
++		);
++	}
++
++	return (
++		<div className="flex h-full w-full flex-col border-r bg-panel">
++			<div className="border-b px-3 py-2">
++				<h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
++					Connected integrations
++				</h3>
++			</div>
++			<div className="flex-1 overflow-y-auto p-1.5">
++				{groups.length === 0 ? (
++					<p className="px-3 py-2 text-xs text-muted-foreground">No connected integrations yet.</p>
++				) : (
++					<div className="space-y-0.5">
++						{groups.map((group) => {
++							const health = getHealth(group);
++							const isSelected = selectedType === group.connectorType;
++							return (
++								<Button
++									key={group.connectorType}
++									variant="ghost"
++									size="sm"
++									onClick={() => onSelect(group.connectorType)}
++									className={cn(
++										"w-full justify-start gap-2 px-2 py-1.5 h-auto text-left",
++										isSelected && "bg-accent text-accent-foreground"
++									)}
++								>
++									{getConnectorIcon(group.connectorType, "size-4 shrink-0")}
++									<span className="flex-1 truncate text-xs font-medium">{group.title}</span>
++									{group.connectors.length > 1 && (
++										<span className="ml-1 text-[10px] tabular-nums text-muted-foreground">
++											{group.connectors.length}
++										</span>
++									)}
++									{health === "syncing" && (
++										<Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
++									)}
++									{health === "failed" && (
++										<TriangleAlert className="size-3.5 shrink-0 text-destructive" />
++									)}
++								</Button>
++							);
++						})}
++					</div>
++				)}
++			</div>
++		</div>
++	);
++}
+diff --git a/nowing_web/components/connectors/connectors-page.tsx b/nowing_web/components/connectors/connectors-page.tsx
+new file mode 100644
+index 000000000..905d0857c
+--- /dev/null
++++ b/nowing_web/components/connectors/connectors-page.tsx
+@@ -0,0 +1,87 @@
++"use client";
++
++import { useAtom, useAtomValue } from "jotai";
++import { useMemo, useState } from "react";
++import { importConnectorRequestAtom } from "@/atoms/connector-dialog/connector-dialog.atoms";
++import { connectorsAtom } from "@/atoms/connectors/connector-query.atoms";
++import { statusInboxItemsAtom } from "@/atoms/inbox/status-inbox.atom";
++import { useIndexingConnectors } from "@/components/assistant-ui/connector-popup/hooks/use-indexing-connectors";
++import { Spinner } from "@/components/ui/spinner";
++import type { SearchSourceConnector } from "@/contracts/types/connector.types";
++import { useConnectorsSync } from "@/hooks/use-connectors-sync";
++import { cn } from "@/lib/utils";
++import { ConnectorDetailPane } from "./connector-detail-pane";
++import { ConnectorRail } from "./connector-rail";
++import { OverviewPane } from "./overview-pane";
++
++interface ConnectorsPageProps {
++	workspaceId: string;
++}
++
++export function ConnectorsPage({ workspaceId }: ConnectorsPageProps) {
++	// Local selection state — independent of importConnectorRequestAtom so the
++	// detail pane stays mounted while the hook processes the request internally.
++	const [selectedType, setSelectedType] = useState<string | null>(null);
++	const [, setImportRequest] = useAtom(importConnectorRequestAtom);
++
++	const { data: queryConnectors, isPending: queryPending } = useAtomValue(connectorsAtom);
++	const { connectors: syncConnectors, loading: syncLoading } = useConnectorsSync(workspaceId);
++	const statusInboxItems = useAtomValue(statusInboxItemsAtom);
++
++	const connectors = useMemo<SearchSourceConnector[]>(() => {
++		if (syncConnectors.length > 0) return syncConnectors;
++		return (queryConnectors ?? []) as SearchSourceConnector[];
++	}, [syncConnectors, queryConnectors]);
++
++	const isLoading = queryPending || syncLoading;
++
++	const { indexingConnectorIds } = useIndexingConnectors(connectors, statusInboxItems);
++
++	const handleSelect = (connectorType: string) => {
++		setSelectedType(connectorType);
++		// Trigger the hook's auto-routing (0→connect, 1→edit, many→accounts)
++		setImportRequest({ connectorType, mode: "auto" });
++	};
++
++	const handleBack = () => {
++		setSelectedType(null);
++		setImportRequest(null);
++	};
++
++	if (isLoading && connectors.length === 0) {
++		return (
++			<div className="flex h-full items-center justify-center">
++				<Spinner size="lg" />
++			</div>
++		);
++	}
++
++	return (
++		<div className={cn("flex h-full w-full flex-col md:flex-row overflow-hidden")}>
++			<div className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r">
++				<ConnectorRail
++					workspaceId={workspaceId}
++					selectedType={selectedType}
++					isLoading={isLoading}
++					onSelect={handleSelect}
++				/>
++			</div>
++			<div className="flex-1 min-w-0 overflow-hidden">
++				{selectedType ? (
++					<ConnectorDetailPane
++						connectorType={selectedType}
++						workspaceId={workspaceId}
++						onBack={handleBack}
++					/>
++				) : (
++					<OverviewPane
++						workspaceId={workspaceId}
++						connectors={connectors}
++						indexingConnectorIds={indexingConnectorIds}
++						onSelect={handleSelect}
++					/>
++				)}
++			</div>
++		</div>
++	);
++}
+diff --git a/nowing_web/components/connectors/overview-pane.tsx b/nowing_web/components/connectors/overview-pane.tsx
+new file mode 100644
+index 000000000..88fe5acd9
+--- /dev/null
++++ b/nowing_web/components/connectors/overview-pane.tsx
+@@ -0,0 +1,147 @@
++"use client";
++
++import { Search } from "lucide-react";
++import { useMemo, useState } from "react";
++import { ConnectorCard } from "@/components/assistant-ui/connector-popup/components/connector-card";
++import {
++	CONNECTOR_DISPLAY_DEFINITIONS,
++	DEPRECATED_CONNECTOR_TYPES,
++} from "@/components/assistant-ui/connector-popup/constants/connector-constants";
++import { useIsSelfHosted } from "@/components/providers/runtime-config";
++import { Input } from "@/components/ui/input";
++import type { SearchSourceConnector } from "@/contracts/types/connector.types";
++import { getDocumentCountForConnector } from "@/components/assistant-ui/connector-popup/utils/connector-document-mapping";
++import { usePlatform } from "@/hooks/use-platform";
++import { useZeroDocumentTypeCounts } from "@/hooks/use-zero-document-type-counts";
++import { groupConnectorsByType } from "@/lib/connectors/group-connectors-by-type";
++
++interface OverviewPaneProps {
++	workspaceId: string;
++	connectors: SearchSourceConnector[];
++	indexingConnectorIds: Set<number>;
++	onSelect: (connectorType: string) => void;
++}
++
++type DeploymentFilterableConnector = {
++	readonly id: string;
++	readonly title: string;
++	readonly description: string;
++	readonly connectorType?: string;
++	readonly selfHostedOnly?: boolean;
++	readonly desktopOnly?: boolean;
++};
++
++export function OverviewPane({ workspaceId, connectors, indexingConnectorIds, onSelect }: OverviewPaneProps) {
++	const [searchQuery, setSearchQuery] = useState("");
++	const selfHosted = useIsSelfHosted();
++	const { isDesktop } = usePlatform();
++	const documentTypeCounts = useZeroDocumentTypeCounts(workspaceId);
++
++	const connectedTypes = useMemo(
++		() => new Set(connectors.map((c) => c.connector_type)),
++		[connectors]
++	);
++
++	const groups = useMemo(
++		() => groupConnectorsByType(connectors, { displayTypes: undefined, deprecatedTypes: DEPRECATED_CONNECTOR_TYPES }),
++		[connectors]
++	);
++	const groupsByType = useMemo(
++		() => new Map(groups.map((g) => [g.connectorType, g])),
++		[groups]
++	);
++
++	const matchesSearch = (title: string, description: string) =>
++		searchQuery.length === 0 ||
++		title.toLowerCase().includes(searchQuery.toLowerCase()) ||
++		description.toLowerCase().includes(searchQuery.toLowerCase());
++
++	const passesDeploymentFilter = (c: DeploymentFilterableConnector) =>
++		(!c.selfHostedOnly || selfHosted) && (!c.desktopOnly || isDesktop);
++
++	const visibleDefinitions = useMemo(() => {
++		return CONNECTOR_DISPLAY_DEFINITIONS.filter((c) => {
++			if (!matchesSearch(c.title, c.description)) return false;
++			if (!passesDeploymentFilter(c)) return false;
++			// Deprecated connectors are hidden unless already connected.
++			if (
++				c.connectorType &&
++				DEPRECATED_CONNECTOR_TYPES.has(c.connectorType) &&
++				!connectedTypes.has(c.connectorType)
++			) {
++				return false;
++			}
++			return true;
++		});
++	}, [connectedTypes, selfHosted, isDesktop, searchQuery]);
++
++	return (
++		<div className="flex h-full flex-col">
++			<div className="border-b p-3">
++				<div className="relative">
++					<Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
++					<Input
++						type="text"
++						placeholder="Search integrations…"
++						value={searchQuery}
++						onChange={(e) => setSearchQuery(e.target.value)}
++						className="w-full pl-9"
++					/>
++				</div>
++			</div>
++			<div className="flex-1 overflow-y-auto p-4">
++				{visibleDefinitions.length === 0 ? (
++					<div className="flex flex-col items-center justify-center py-20 text-center">
++						<Search className="size-8 text-muted-foreground mb-3" />
++						<p className="text-sm text-muted-foreground">No integrations found</p>
++						<p className="text-xs text-muted-foreground/60 mt-1">Try a different search term</p>
++					</div>
++				) : (
++					<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
++						{visibleDefinitions.map((definition) => {
++							const isConnected =
++								!!definition.connectorType && connectedTypes.has(definition.connectorType);
++							const group = definition.connectorType
++								? groupsByType.get(definition.connectorType)
++								: undefined;
++							const accountCount = group?.connectors.length ?? 0;
++							const documentCount = definition.connectorType
++								? getDocumentCountForConnector(definition.connectorType, documentTypeCounts)
++								: undefined;
++							const isIndexing =
++								!!definition.connectorType &&
++								!!group?.connectors.some((c) => indexingConnectorIds.has(c.id));
++							const isMCP = definition.connectorType === "MCP_CONNECTOR";
++
++							return (
++								<ConnectorCard
++									key={definition.id}
++									id={definition.id}
++									title={definition.title}
++									description={definition.description}
++									connectorType={definition.connectorType}
++									isConnected={isConnected}
++									isConnecting={false}
++									documentCount={documentCount}
++									accountCount={isMCP ? undefined : accountCount}
++									connectorCount={isMCP ? accountCount : undefined}
++									isIndexing={isIndexing}
++									deprecated={
++										!!definition.connectorType &&
++										DEPRECATED_CONNECTOR_TYPES.has(definition.connectorType)
++									}
++									onConnect={() =>
++										definition.connectorType && onSelect(definition.connectorType)
++									}
++									onManage={() =>
++										definition.connectorType && onSelect(definition.connectorType)
++									}
++								/>
++							);
++						})}
++					</div>
++				)}
++			</div>
++		</div>
++	);
++}
+diff --git a/nowing_web/components/layout/providers/LayoutDataProvider.tsx b/nowing_web/components/layout/providers/LayoutDataProvider.tsx
+index 25d27d24a..8556ea1e8 100644
+--- a/nowing_web/components/layout/providers/LayoutDataProvider.tsx
++++ b/nowing_web/components/layout/providers/LayoutDataProvider.tsx
+@@ -2,7 +2,15 @@
+ 
+ import { useQuery } from "@tanstack/react-query";
+ import { useAtomValue, useSetAtom } from "jotai";
+-import { AlarmClock, AlertTriangle, BarChart3, Shapes, SquareTerminal } from "lucide-react";
++import {
++	AlarmClock,
++	AlertTriangle,
++	BarChart3,
++	BookOpen,
++	Puzzle,
++	Shapes,
++	SquareTerminal,
++} from "lucide-react";
+ import { useParams, usePathname, useRouter } from "next/navigation";
+ import { useTranslations } from "next-intl";
+ import { useTheme } from "next-themes";
+@@ -11,7 +19,7 @@ import { toast } from "sonner";
+ import { currentThreadAtom, resetCurrentThreadAtom } from "@/atoms/chat/current-thread.atom";
+ import { statusInboxItemsAtom } from "@/atoms/inbox/status-inbox.atom";
+ import { announcementsDialogAtom } from "@/atoms/layout/dialogs.atom";
+-import { removeChatTabAtom, syncChatTabAtom, type Tab } from "@/atoms/tabs/tabs.atom";
++import { removeChatTabAtom, syncChatTabAtom } from "@/atoms/tabs/tabs.atom";
+ import { currentUserAtom } from "@/atoms/user/user-query.atoms";
+ import { deleteWorkspaceMutationAtom } from "@/atoms/workspaces/workspace-mutation.atoms";
+ import { workspacesAtom } from "@/atoms/workspaces/workspace-query.atoms";
+@@ -48,6 +56,7 @@ import { notificationsApiService } from "@/lib/apis/notifications-api.service";
+ import { workspacesApiService } from "@/lib/apis/workspaces-api.service";
+ import { getLoginPath, logout } from "@/lib/auth-utils";
+ import { fetchThreads } from "@/lib/chat/thread-persistence";
++import type { ResolvedTab } from "@/lib/hooks/use-resolved-tabs";
+ import { resetUser, trackLogout } from "@/lib/posthog/events";
+ import { cacheKeys } from "@/lib/query-client/cache-keys";
+ import type { ChatItem, NavItem, Workspace } from "../types/layout.types";
+@@ -266,19 +275,11 @@ export function LayoutDataProvider({
+ 	// Sync current chat route with tab state
+ 	useEffect(() => {
+ 		const chatId = currentChatId ?? null;
+-		const chatUrl = chatId
+-			? `/dashboard/${workspaceId}/new-chat/${chatId}`
+-			: `/dashboard/${workspaceId}/new-chat`;
+-		const thread = threadsData?.threads?.find((t) => t.id === chatId);
+ 		syncChatTab({
+ 			chatId,
+-			// Avoid overwriting live SSE-updated tab titles with fallback values.
+-			title: chatId ? (thread?.title ?? undefined) : "New Chat",
+-			chatUrl,
+ 			workspaceId: Number(workspaceId),
+-			...(thread?.visibility !== undefined ? { visibility: thread.visibility } : {}),
+ 		});
+-	}, [currentChatId, workspaceId, threadsData?.threads, syncChatTab]);
++	}, [currentChatId, workspaceId, syncChatTab]);
+ 
+ 	const chats = useMemo(() => {
+ 		if (!threadsData?.threads) return [];
+@@ -299,8 +300,10 @@ export function LayoutDataProvider({
+ 	// announcements live in the avatar rail/dropdown.
+ 	const isAutomationsActive = pathname?.includes("/automations") === true;
+ 	const isArtifactsActive = pathname?.endsWith("/artifacts") === true;
++	const isPlaybooksActive = pathname?.includes("/playbooks") === true;
+ 	const isPlaygroundRoute = pathname?.includes("/playground") === true;
+ 	const isUsageActive = pathname?.includes("/usage") === true;
++	const isConnectorsActive = pathname?.includes("/connectors") === true;
+ 	const navItems: NavItem[] = useMemo(
+ 		() =>
+ 			(
+@@ -311,12 +314,24 @@ export function LayoutDataProvider({
+ 						icon: BarChart3,
+ 						isActive: isUsageActive,
+ 					},
++					{
++						title: "Integrations",
++						url: `/dashboard/${workspaceId}/connectors`,
++						icon: Puzzle,
++						isActive: isConnectorsActive,
++					},
+ 					{
+ 						title: "Automations",
+ 						url: `/dashboard/${workspaceId}/automations`,
+ 						icon: AlarmClock,
+ 						isActive: isAutomationsActive,
+ 					},
++					{
++						title: "Playbooks",
++						url: `/dashboard/${workspaceId}/playbooks`,
++						icon: BookOpen,
++						isActive: isPlaybooksActive,
++					},
+ 					{
+ 						title: "Artifacts",
+ 						url: `/dashboard/${workspaceId}/artifacts`,
+@@ -331,7 +346,16 @@ export function LayoutDataProvider({
+ 					},
+ 				] as (NavItem | null)[]
+ 			).filter((item): item is NavItem => item !== null),
+-		[workspaceId, isUsageActive, isAutomationsActive, isArtifactsActive, isPlaygroundRoute, tNav]
++		[
++			workspaceId,
++			isUsageActive,
++			isConnectorsActive,
++			isAutomationsActive,
++			isArtifactsActive,
++			isPlaygroundRoute,
++			tNav,
++			isPlaybooksActive,
++		]
+ 	);
+ 
+ 	// Handlers
+@@ -434,15 +458,13 @@ export function LayoutDataProvider({
+ 	}, [workspaceToLeave, refetchWorkspaces, workspaceId, router, t]);
+ 
+ 	const handleTabSwitch = useCallback(
+-		(tab: Tab) => {
++		(tab: ResolvedTab) => {
+ 			if (tab.type === "chat") {
++				const chatId =
++					tab.entityId && tab.entityId !== "new" ? Number.parseInt(tab.entityId, 10) : null;
+ 				activateChatThread({
+-					id: tab.chatId ?? null,
+-					title: tab.title,
+-					url: tab.chatUrl,
++					id: chatId && !Number.isNaN(chatId) ? chatId : null,
+ 					workspaceId: tab.workspaceId ?? workspaceId,
+-					...(tab.visibility !== undefined ? { visibility: tab.visibility } : {}),
+-					...(tab.hasComments !== undefined ? { hasComments: tab.hasComments } : {}),
+ 				});
+ 			}
+ 			// Document tabs are handled in-place by LayoutShell — no navigation needed
+@@ -451,9 +473,12 @@ export function LayoutDataProvider({
+ 	);
+ 
+ 	const handleTabPrefetch = useCallback(
+-		(tab: Tab) => {
+-			if (tab.type === "chat") {
+-				prefetchChatThread(tab.chatId);
++		(tab: ResolvedTab) => {
++			if (tab.type === "chat" && tab.entityId && tab.entityId !== "new") {
++				const chatId = Number.parseInt(tab.entityId, 10);
++				if (!Number.isNaN(chatId) && chatId > 0) {
++					prefetchChatThread(chatId);
++				}
+ 			}
+ 		},
+ 		[prefetchChatThread]
+@@ -494,10 +519,7 @@ export function LayoutDataProvider({
+ 		(chat: ChatItem) => {
+ 			activateChatThread({
+ 				id: chat.id,
+-				title: chat.name,
+-				url: chat.url,
+ 				workspaceId,
+-				...(chat.visibility !== undefined ? { visibility: chat.visibility } : {}),
+ 			});
+ 		},
+ 		[activateChatThread, workspaceId]
+@@ -567,16 +589,14 @@ export function LayoutDataProvider({
+ 			const fallbackTab = removeChatTab(chatToDelete.id);
+ 			if (currentChatId === chatToDelete.id) {
+ 				resetCurrentThread();
+-				if (fallbackTab?.type === "chat" && fallbackTab.chatUrl) {
++				if (fallbackTab?.type === "chat") {
++					const fallbackChatId =
++						fallbackTab.entityId && fallbackTab.entityId !== "new"
++							? Number.parseInt(fallbackTab.entityId, 10)
++							: null;
+ 					activateChatThread({
+-						id: fallbackTab.chatId ?? null,
+-						title: fallbackTab.title,
+-						url: fallbackTab.chatUrl,
++						id: fallbackChatId && !Number.isNaN(fallbackChatId) ? fallbackChatId : null,
+ 						workspaceId: fallbackTab.workspaceId ?? workspaceId,
+-						...(fallbackTab.visibility !== undefined ? { visibility: fallbackTab.visibility } : {}),
+-						...(fallbackTab.hasComments !== undefined
+-							? { hasComments: fallbackTab.hasComments }
+-							: {}),
+ 					});
+ 				} else {
+ 					const isOutOfSync = currentThreadState.id !== null && !params?.chat_id;
+@@ -639,6 +659,7 @@ export function LayoutDataProvider({
+ 	const isArtifactsPage = pathname?.endsWith("/artifacts") === true;
+ 	const isPlaygroundPage = pathname?.includes("/playground") === true;
+ 	const isAllChatsPage = pathname?.endsWith("/chats") === true;
++	const isNewChatRoot = pathname?.endsWith("/new-chat") === true;
+ 	const handleViewAllChats = useCallback(() => {
+ 		router.push(
+ 			isAllChatsPage ? `/dashboard/${workspaceId}/new-chat` : `/dashboard/${workspaceId}/chats`
+@@ -655,6 +676,7 @@ export function LayoutDataProvider({
+ 		isArtifactsPage ||
+ 		isPlaygroundPage ||
+ 		isAllChatsPage;
++	const showTabs = !useWorkspacePanel && !isNewChatRoot;
+ 
+ 	return (
+ 		<>
+@@ -696,6 +718,7 @@ export function LayoutDataProvider({
+ 				isChatPage={isChatPage}
+ 				isAllChatsPage={isAllChatsPage}
+ 				useWorkspacePanel={useWorkspacePanel}
++				showTabs={showTabs}
+ 				workspacePanelViewportClassName={
+ 					isUserSettingsPage ||
+ 					isWorkspaceSettingsPage ||
+diff --git a/nowing_web/components/layout/ui/sidebar/DocumentsSidebar.tsx b/nowing_web/components/layout/ui/sidebar/DocumentsSidebar.tsx
+index a24b1d619..efae71368 100644
+--- a/nowing_web/components/layout/ui/sidebar/DocumentsSidebar.tsx
++++ b/nowing_web/components/layout/ui/sidebar/DocumentsSidebar.tsx
+@@ -25,6 +25,7 @@ import { deleteDocumentMutationAtom } from "@/atoms/documents/document-mutation.
+ import { expandedFolderIdsAtom } from "@/atoms/documents/folder.atoms";
+ import { agentCreatedDocumentsAtom } from "@/atoms/documents/ui.atoms";
+ import { openEditorPanelAtom } from "@/atoms/editor/editor-panel.atom";
++import { openDocumentTabAtom } from "@/atoms/tabs/tabs.atom";
+ import { useConnectorStatus } from "@/components/assistant-ui/connector-popup/hooks/use-connector-status";
+ import { useDocumentUploadDialog } from "@/components/assistant-ui/document-upload-popup";
+ import { CreateFolderDialog } from "@/components/documents/CreateFolderDialog";
+@@ -63,7 +64,6 @@ import {
+ 	DropdownMenuSubTrigger,
+ 	DropdownMenuTrigger,
+ } from "@/components/ui/dropdown-menu";
+-import { Skeleton } from "@/components/ui/skeleton";
+ import { Spinner } from "@/components/ui/spinner";
+ import { useAnonymousMode, useIsAnonymous } from "@/contexts/anonymous-mode";
+ import { useLoginGate } from "@/contexts/login-gate";
+@@ -244,6 +244,11 @@ export function EmbeddedDocumentsMenu({
+  * `importConnectorRequestAtom`, which the connector dialog consumes to run
+  * OAuth or open the existing account's config. In anonymous mode, `gate`
+  * intercepts every item to trigger the login flow.
++ *
++ * NOTE (Story 7-4): Cloud-drive connectors (Google Drive / OneDrive / Dropbox)
++ * have been moved to the dedicated connectors catalog at
++ * `/dashboard/{workspace_id}/connectors`. The Import menu now only offers
++ * local file upload and folder watch.
+  */
+ export function EmbeddedImportMenu({
+ 	gate,
+@@ -253,12 +258,6 @@ export function EmbeddedImportMenu({
+ 	onFolderWatched?: () => void;
+ }) {
+ 	const { openDialog } = useDocumentUploadDialog();
+-	const setImportRequest = useSetAtom(importConnectorRequestAtom);
+-	// Provider is absent on anonymous /free pages, where every item is login-gated
+-	// anyway — defaulting to hosted (Composio) there is cosmetic.
+-	const selfHosted = useOptionalRuntimeConfig()?.deploymentMode === "self-hosted";
+-	const { isConnectorEnabled, getConnectorStatusMessage } = useConnectorStatus();
+-	const { data: connectors } = useAtomValue(connectorsAtom);
+ 
+ 	// Watch Local Folder is a desktop-app feature (needs the Electron folder watcher).
+ 	const { isDesktop } = usePlatform();
+@@ -266,17 +265,6 @@ export function EmbeddedImportMenu({
+ 	const workspaceId = getWorkspaceIdNumber(params) ?? 0;
+ 	const [folderWatchOpen, setFolderWatchOpen] = useState(false);
+ 
+-	// Native Google Drive connector self-hosted only; hosted deployments use Composio.
+-	const driveType = selfHosted
+-		? EnumConnectorName.GOOGLE_DRIVE_CONNECTOR
+-		: EnumConnectorName.COMPOSIO_GOOGLE_DRIVE_CONNECTOR;
+-
+-	const cloudItems = [
+-		{ type: driveType, label: "Google Drive" },
+-		{ type: EnumConnectorName.ONEDRIVE_CONNECTOR, label: "OneDrive" },
+-		{ type: EnumConnectorName.DROPBOX_CONNECTOR, label: "Dropbox" },
+-	];
+-
+ 	return (
+ 		<DropdownMenu>
+ 			<DropdownMenuTrigger asChild>
+@@ -303,79 +291,6 @@ export function EmbeddedImportMenu({
+ 						Watch Local Folder
+ 					</DropdownMenuItem>
+ 				)}
+-				<DropdownMenuSeparator />
+-				{cloudItems.map((item) => {
+-					const enabled = gate ? true : isConnectorEnabled(item.type);
+-					const statusMessage = enabled ? null : getConnectorStatusMessage(item.type);
+-					const icon = getConnectorIcon(item.type, "h-4 w-4");
+-					// gate = anonymous mode; treat every connector as unconnected so items
+-					// route through the login gate rather than reading workspace connectors.
+-					const accountCount = gate
+-						? 0
+-						: (connectors ?? []).filter(
+-								(c: SearchSourceConnector) => c.connector_type === item.type
+-							).length;
+-
+-					// Unavailable (e.g. maintenance): non-actionable item explaining why.
+-					if (!enabled) {
+-						return (
+-							<DropdownMenuItem key={item.type} disabled title={statusMessage ?? undefined}>
+-								{icon}
+-								{item.label}
+-							</DropdownMenuItem>
+-						);
+-					}
+-
+-					// Connected: manage the existing account(s) or add another.
+-					if (accountCount > 0) {
+-						return (
+-							<DropdownMenuSub key={item.type}>
+-								<DropdownMenuSubTrigger>
+-									{icon}
+-									<span className="min-w-0 flex-1 truncate">{item.label}</span>
+-									<span className="ml-auto text-xs text-muted-foreground">{accountCount}</span>
+-								</DropdownMenuSubTrigger>
+-								<DropdownMenuSubContent className="w-48">
+-									<DropdownMenuItem
+-										onSelect={() =>
+-											gate
+-												? gate("manage import connectors")
+-												: setImportRequest({ connectorType: item.type, mode: "auto" })
+-										}
+-									>
+-										<Settings2 className="h-4 w-4" />
+-										{accountCount > 1 ? "Manage accounts" : "Manage"}
+-									</DropdownMenuItem>
+-									<DropdownMenuItem
+-										onSelect={() =>
+-											gate
+-												? gate("import from cloud storage")
+-												: setImportRequest({ connectorType: item.type, mode: "connect" })
+-										}
+-									>
+-										<Plus className="h-4 w-4" />
+-										Add another account
+-									</DropdownMenuItem>
+-								</DropdownMenuSubContent>
+-							</DropdownMenuSub>
+-						);
+-					}
+-
+-					// Not connected: single click starts the first OAuth connect.
+-					return (
+-						<DropdownMenuItem
+-							key={item.type}
+-							onSelect={() =>
+-								gate
+-									? gate("import from cloud storage")
+-									: setImportRequest({ connectorType: item.type, mode: "auto" })
+-							}
+-						>
+-							{icon}
+-							{item.label}
+-						</DropdownMenuItem>
+-					);
+-				})}
+ 			</DropdownMenuContent>
+ 			{isDesktop && !gate && (
+ 				<FolderWatchDialog
+@@ -389,32 +304,6 @@ export function EmbeddedImportMenu({
+ 	);
+ }
+ 
+-function CloudDocumentsSkeleton() {
+-	const rows = [
+-		{ id: "row-1", widthClass: "w-44" },
+-		{ id: "row-2", widthClass: "w-32" },
+-		{ id: "row-3", widthClass: "w-32" },
+-		{ id: "row-4", widthClass: "w-44" },
+-		{ id: "row-5", widthClass: "w-32" },
+-		{ id: "row-6", widthClass: "w-32" },
+-		{ id: "row-7", widthClass: "w-44" },
+-		{ id: "row-8", widthClass: "w-32" },
+-	];
+-
+-	return (
+-		<div className="px-2 py-1">
+-			<div className="space-y-1">
+-				{rows.map((row) => (
+-					<div key={row.id} className="flex h-8 items-center gap-2 px-2">
+-						<Skeleton className="h-4 w-4 rounded-sm" />
+-						<Skeleton className={`h-4 ${row.widthClass}`} />
+-					</div>
+-				))}
+-			</div>
+-		</div>
+-	);
+-}
+-
+ interface WatchedFolderEntry {
+ 	path: string;
+ 	name: string;
+@@ -462,6 +351,7 @@ function AuthenticatedDocumentsSidebarBase({
+ 	const { etlService } = useRuntimeConfig();
+ 	const workspaceId = getWorkspaceIdNumber(params) ?? 0;
+ 	const openEditorPanel = useSetAtom(openEditorPanelAtom);
++	const openDocumentTab = useSetAtom(openDocumentTabAtom);
+ 
+ 	const [activeTypes, setActiveTypes] = useState<DocumentTypeEnum[]>([]);
+ 	const [watchedFolderIds, setWatchedFolderIds] = useState<Set<number>>(new Set());
+@@ -545,6 +435,8 @@ function AuthenticatedDocumentsSidebarBase({
+ 	const [zeroAllDocs, zeroAllDocsResult] = useQuery(
+ 		queries.documents.bySpace({ workspaceId: workspaceId })
+ 	);
++	const isCloudLoading =
++		zeroFoldersResult.type === "unknown" || zeroAllDocsResult.type === "unknown";
+ 	const [agentCreatedDocs, setAgentCreatedDocs] = useAtom(agentCreatedDocumentsAtom);
+ 
+ 	const treeFolders: FolderDisplay[] = useMemo(
+@@ -1189,9 +1081,6 @@ function AuthenticatedDocumentsSidebarBase({
+ 		[deleteDocumentMutation, t, setSidebarDocs]
+ 	);
+ 
+-	const showCloudSkeleton =
+-		zeroFoldersResult.type !== "complete" || zeroAllDocsResult.type !== "complete";
+-
+ 	const renderDocumentTree = ({
+ 		documents = treeDocumentsWithMemory,
+ 		activeTypesForTree = activeTypes,
+@@ -1218,44 +1107,36 @@ function AuthenticatedDocumentsSidebarBase({
+ 				</div>
+ 			)}
+ 
+-			{showCloudSkeleton ? (
+-				<CloudDocumentsSkeleton />
+-			) : (
+-				<FolderTreeView
+-					folders={treeFolders}
+-					documents={documents}
+-					expandedIds={expandedIds}
+-					onToggleExpand={toggleFolderExpand}
+-					mentionedDocKeys={mentionedDocKeys}
+-					onToggleChatMention={handleToggleChatMention}
+-					onToggleFolderSelect={handleToggleFolderSelect}
+-					onRenameFolder={handleRenameFolder}
+-					onDeleteFolder={handleDeleteFolder}
+-					onMoveFolder={handleMoveFolder}
+-					onCreateFolder={handleCreateFolder}
+-					searchQuery={searchQuery}
+-					onPreviewDocument={(doc) => {
+-						if (openMemoryDocument(doc)) return;
+-						openEditorPanel({
+-							documentId: doc.id,
+-							workspaceId: workspaceId,
+-							title: doc.title,
+-						});
+-					}}
+-					onDeleteDocument={(doc) => handleDeleteDocument(doc.id)}
+-					onMoveDocument={handleMoveDocument}
+-					onResetDocument={handleResetMemoryDocument}
+-					onExportDocument={handleExportDocument}
+-					onVersionHistory={(doc) => setVersionDocId(doc.id)}
+-					activeTypes={activeTypesForTree}
+-					onDropIntoFolder={handleDropIntoFolder}
+-					onReorderFolder={handleReorderFolder}
+-					watchedFolderIds={watchedFolderIds}
+-					onRescanFolder={handleRescanFolder}
+-					onStopWatchingFolder={handleStopWatching}
+-					onExportFolder={handleExportFolder}
+-				/>
+-			)}
++			<FolderTreeView
++				folders={treeFolders}
++				documents={documents}
++				expandedIds={expandedIds}
++				onToggleExpand={toggleFolderExpand}
++				mentionedDocKeys={mentionedDocKeys}
++				onToggleChatMention={handleToggleChatMention}
++				onToggleFolderSelect={handleToggleFolderSelect}
++				onRenameFolder={handleRenameFolder}
++				onDeleteFolder={handleDeleteFolder}
++				onMoveFolder={handleMoveFolder}
++				onCreateFolder={handleCreateFolder}
++				searchQuery={searchQuery}
++				onPreviewDocument={(doc) => {
++					if (openMemoryDocument(doc)) return;
++					openDocumentTab({ documentId: doc.id, workspaceId });
++				}}
++				onDeleteDocument={(doc) => handleDeleteDocument(doc.id)}
++				onMoveDocument={handleMoveDocument}
++				onResetDocument={handleResetMemoryDocument}
++				onExportDocument={handleExportDocument}
++				onVersionHistory={(doc) => setVersionDocId(doc.id)}
++				activeTypes={activeTypesForTree}
++				onDropIntoFolder={handleDropIntoFolder}
++				onReorderFolder={handleReorderFolder}
++				watchedFolderIds={watchedFolderIds}
++				onRescanFolder={handleRescanFolder}
++				onStopWatchingFolder={handleStopWatching}
++				onExportFolder={handleExportFolder}
++			/>
+ 		</div>
+ 	);
+ 
+@@ -1268,6 +1149,7 @@ function AuthenticatedDocumentsSidebarBase({
+ 					contentClassName="px-0"
+ 					persistentAction={
+ 						<div className="flex items-center gap-1.5">
++							{isCloudLoading && <Spinner size="xs" className="text-muted-foreground" />}
+ 							<EmbeddedImportMenu onFolderWatched={refreshWatchedIds} />
+ 							<EmbeddedDocumentsMenu
+ 								typeCounts={typeCounts}
+diff --git a/nowing_web/lib/connectors/group-connectors-by-type.test.ts b/nowing_web/lib/connectors/group-connectors-by-type.test.ts
+new file mode 100644
+index 000000000..e81e62143
+--- /dev/null
++++ b/nowing_web/lib/connectors/group-connectors-by-type.test.ts
+@@ -0,0 +1,82 @@
++import assert from "node:assert";
++import type { SearchSourceConnector } from "@/contracts/types/connector.types";
++import { groupConnectorsByType } from "./group-connectors-by-type";
++
++function makeConnector(type: string, id: number): SearchSourceConnector {
++	return {
++		id,
++		name: `${type} - account ${id}`,
++		connector_type: type as SearchSourceConnector["connector_type"],
++		is_indexable: true,
++		is_active: true,
++		last_indexed_at: null,
++		config: {},
++		enable_vision_llm: false,
++		periodic_indexing_enabled: false,
++		indexing_frequency_minutes: null,
++		next_scheduled_at: null,
++		workspace_id: 1,
++		user_id: "u1",
++		created_at: new Date().toISOString(),
++	};
++}
++
++const notDeprecated = new Set<string>();
++
++// Test 1: basic grouping
++{
++	const connectors = [
++		makeConnector("SLACK_CONNECTOR", 1),
++		makeConnector("SLACK_CONNECTOR", 2),
++		makeConnector("NOTION_CONNECTOR", 3),
++	];
++	const groups = groupConnectorsByType(connectors, { deprecatedTypes: notDeprecated });
++	assert.strictEqual(groups.length, 2);
++	assert.strictEqual(groups[0].connectorType, "NOTION_CONNECTOR");
++	assert.strictEqual(groups[0].connectors.length, 1);
++	assert.strictEqual(groups[1].connectorType, "SLACK_CONNECTOR");
++	assert.strictEqual(groups[1].connectors.length, 2);
++	console.log("✓ groups connectors by type with sorted titles");
++}
++
++// Test 2: empty input
++{
++	const groups = groupConnectorsByType([], { deprecatedTypes: notDeprecated });
++	assert.deepStrictEqual(groups, []);
++	console.log("✓ returns empty array for no connectors");
++}
++
++// Test 3: include display types
++{
++	const groups = groupConnectorsByType([makeConnector("NOTION_CONNECTOR", 1)], {
++		displayTypes: ["SLACK_CONNECTOR", "NOTION_CONNECTOR"],
++		deprecatedTypes: notDeprecated,
++	});
++	assert.strictEqual(groups.length, 2);
++	const slack = groups.find((g) => g.connectorType === "SLACK_CONNECTOR");
++	assert.ok(slack);
++	assert.strictEqual(slack?.connectors.length, 0);
++	console.log("✓ includes display types even when not connected");
++}
++
++// Test 4: deprecated hidden unless connected
++{
++	const deprecated = new Set(["DISCORD_CONNECTOR"]);
++	const groups = groupConnectorsByType([makeConnector("DISCORD_CONNECTOR", 1)], {
++		displayTypes: ["DISCORD_CONNECTOR", "NOTION_CONNECTOR"],
++		deprecatedTypes: deprecated,
++	});
++	assert.strictEqual(groups.length, 2); // Discord (connected) + Notion
++	const discord = groups.find((g) => g.connectorType === "DISCORD_CONNECTOR");
++	assert.ok(discord);
++
++	const groupsNotConnected = groupConnectorsByType([], {
++		displayTypes: ["DISCORD_CONNECTOR", "NOTION_CONNECTOR"],
++		deprecatedTypes: deprecated,
++	});
++	assert.strictEqual(groupsNotConnected.length, 1); // Only Notion
++	assert.strictEqual(groupsNotConnected[0].connectorType, "NOTION_CONNECTOR");
++	console.log("✓ deprecated types hidden unless connected");
++}
++
++console.log("All group-connectors-by-type tests passed.");
+diff --git a/nowing_web/lib/connectors/group-connectors-by-type.ts b/nowing_web/lib/connectors/group-connectors-by-type.ts
+new file mode 100644
+index 000000000..d059a8f0d
+--- /dev/null
++++ b/nowing_web/lib/connectors/group-connectors-by-type.ts
+@@ -0,0 +1,65 @@
++import type { SearchSourceConnector } from "@/contracts/types/connector.types";
++import { getConnectorTypeDisplay } from "./utils";
++
++export interface ConnectorGroup {
++	connectorType: string;
++	title: string;
++	connectors: SearchSourceConnector[];
++}
++
++export interface GroupConnectorsByTypeOptions {
++	/** Connector type strings to show even if not currently connected (e.g. catalog definitions). */
++	displayTypes?: string[];
++	/** Deprecated types are hidden unless at least one connector is connected. */
++	deprecatedTypes?: Set<string>;
++}
++
++/**
++ * Groups a list of connected connectors by their `connector_type`.
++ *
++ * - Optionally includes additional `displayTypes` (for catalogs) with an empty
++ *   connector list when none are connected.
++ * - Deprecated connector types are hidden unless they have at least one
++ *   connected account, keeping the catalog clean while still allowing existing
++ *   accounts to be managed.
++ * - Groups are sorted by display title.
++ */
++export function groupConnectorsByType(
++	connectors: SearchSourceConnector[],
++	options: GroupConnectorsByTypeOptions = {}
++): ConnectorGroup[] {
++	const groups = new Map<string, SearchSourceConnector[]>();
++
++	for (const connector of connectors) {
++		const list = groups.get(connector.connector_type);
++		if (list) {
++			list.push(connector);
++		} else {
++			groups.set(connector.connector_type, [connector]);
++		}
++	}
++
++	if (options.displayTypes) {
++		for (const type of options.displayTypes) {
++			if (!groups.has(type)) {
++				groups.set(type, []);
++			}
++		}
++	}
++
++	if (options.deprecatedTypes) {
++		for (const [type, list] of groups) {
++			if (options.deprecatedTypes.has(type) && list.length === 0) {
++				groups.delete(type);
++			}
++		}
++	}
++
++	return Array.from(groups.entries())
++		.map(([connectorType, connectors]) => ({
++			connectorType,
++			title: getConnectorTypeDisplay(connectorType),
++			connectors,
++		}))
++		.sort((a, b) => a.title.localeCompare(b.title));
++}

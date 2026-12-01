@@ -143,9 +143,34 @@ async def _guardrail_filter_chunks(
         return []
 
 
-def _iter_batches(items: Sequence[Any], batch_size: int) -> list[list[Any]]:
-    """Split ``items`` into chunks of at most ``batch_size``."""
-    return [list(items[i : i + batch_size]) for i in range(0, len(items), batch_size)]
+def _iter_batches(
+    items: Sequence[Any], batch_size: int, max_bytes: int | None = None
+) -> list[list[Any]]:
+    """Split ``items`` into chunks of at most ``batch_size``.
+
+    When ``max_bytes`` is set, also cap the serialized ``{"chunks": [...]}`` body
+    at ``max_bytes`` — ChainLens ingest 500s on payloads beyond ~60KB, and chunk
+    count alone can't bound that (sizes vary wildly).
+    """
+    if not max_bytes or max_bytes <= 0:
+        return [
+            list(items[i : i + batch_size]) for i in range(0, len(items), batch_size)
+        ]
+    batches: list[list[Any]] = []
+    current: list[Any] = []
+    current_bytes = 0
+    for item in items:
+        item_bytes = len(json.dumps(item, default=str))
+        if current and (
+            len(current) >= batch_size or current_bytes + item_bytes > max_bytes
+        ):
+            batches.append(current)
+            current, current_bytes = [], 0
+        current.append(item)
+        current_bytes += item_bytes
+    if current:
+        batches.append(current)
+    return batches
 
 
 def _positive_int(value: Any, default: int) -> int:
@@ -410,7 +435,11 @@ class NowingIngestService:
         batch_size = _positive_int(
             _cfg(config, "CHAINLENS_INGEST_MAX_BATCH_SIZE", 1000), 1000
         )
-        batches = _iter_batches(chunks, batch_size)
+        # ChainLens ingest 500s past ~60KB of serialized chunks — cap bytes too.
+        batch_max_bytes = _positive_int(
+            _cfg(config, "CHAINLENS_INGEST_MAX_BATCH_BYTES", 50 * 1024), 50 * 1024
+        )
+        batches = _iter_batches(chunks, batch_size, batch_max_bytes)
 
         child_job_ids: list[str] = []
         noop_source_ids: list[str] = []

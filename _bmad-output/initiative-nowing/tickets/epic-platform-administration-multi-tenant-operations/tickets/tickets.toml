@@ -1,0 +1,187 @@
+# Epic 25 — Platform Administration & Multi-Tenant Operations
+
+[[entry]]
+id = 1
+type = "story"
+title = "Multi-Tenant User & Workspace Hub + Scoped Impersonation"
+description = '''
+- **User Value:** Superadmin can search, view 360° user/workspace activity, suspend/ban fraudulent accounts, and securely impersonate users in 1-click to triage customer support issues without credential sharing.
+
+Acceptance criteria (v6):
+- Given: `/admin/users` and `/admin/workspaces`,  
+    When: loaded by a verified Superadmin interactive session,  
+    Then: it renders high-density data tables (36px row height, monospace IDs/emails) with full-text search, plan badge, credit balance, and action buttons (`Ban`, `Suspend`, `Impersonate`).
+  - Given: a customer support ticket,  
+    When: admin clicks `⚡ Impersonate User`,  
+    Then: backend issues a scoped short-lived JWT (TTL 15m), redirects to the user's workspace, renders a persistent 40px sticky amber hazard banner at `z-[9999]` with remaining time and `1-Click Exit (Esc)`, plus a 4px amber viewport border.
+  - Given: an active impersonation session,  
+    When: attempting to access `/admin/*` routes or modifying account security settings (change password, delete account),  
+    Then: backend privilege stripping middleware rejects with `HTTP 403 Forbidden` and logs the violation.
+'''
+verify = "it renders high-density data tables (36px row height, monospace IDs/emails) with full-text search, plan badge, credit balance, and action buttons (`Ban`, `Suspend`, `Impersonate`)"
+covers = ["R94", "R101", "R102", "R103", "R116"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "25-1-multi-tenant-user-workspace-hub-scoped-impersonati"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Manual Credit Adjustment & Refund Desk with Dual-Audit Ledger"
+description = '''
+- **User Value:** Superadmin can credit or debit tokens/credits to any workspace for customer support compensation, bank transfer top-ups, or partner promotions with strict operational guardrails and immutable audit logs.
+
+Acceptance criteria (v6):
+- Given: `/admin/workspaces/{id}/credits`,  
+    When: submitting a manual credit adjustment form,  
+    Then: form enforces mandatory fields: `amount_credits`, `direction (CREDIT/DEBIT)`, `reason (min 10 chars)`, and `ticket_ref (Zendesk/Jira URL)`.
+  - Given: concurrent submission or rapid double-click on the adjustment button,  
+    When: processed by the backend,  
+    Then: Redis Redlock and Postgres `SELECT FOR UPDATE` on `workspace_wallets` ensure exactly one ledger row is inserted into `credit_transactions` and the wallet balance updates atomically.
+  - Given: non-manager support staff,  
+    When: attempting to grant credits exceeding their role limit (e.g. > $10/day),  
+    Then: backend blocks with `HTTP 403 QuotaExceeded` requiring Tier-2 Manager approval.
+'''
+verify = "form enforces mandatory fields: `amount_credits`, `direction (CREDIT/DEBIT)`, `reason (min 10 chars)`, and `ticket_ref (Zendesk/Jira URL)`"
+covers = ["R94", "R101", "R102", "R103", "R116"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "25-2-manual-credit-adjustment-refund-desk-with-dual-aud"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Affiliate Partner Payout Desk & Anti-Fraud Engine"
+description = '''
+- **User Value:** Superadmin can audit affiliate partner payout requests, view automated fraud risk scores (IP/Device clusters, self-referral rings), and execute 1-click 24/7 bank payouts via VietQR / Napas API.
+
+Acceptance criteria (v6):
+- Given: `/admin/affiliates/payouts`,  
+    When: viewed,  
+    Then: it displays pending payout requests with Fraud Risk Score Pills (`🟢 Low (0-29)`, `🟡 Mid (30-69)`, `🔴 High (70-100)`), bank name match indicator (`100% Match` vs `Name Mismatch`), and tax deduction calculation (10% PIT for > 2M VND).
+  - Given: an affiliate detected with matching device fingerprint or IP subnet with their referred accounts,  
+    When: risk engine evaluates,  
+    Then: the record flags `🔴 High Risk: Self-Referral Ring Detected` and disables 1-click quick approval.
+  - Given: an approved valid payout request,  
+    When: admin clicks `⚡ Approve & Dispatch VietQR`,  
+    Then: backend executes idempotent Napas transfer, updates status to `completed`, stores cryptographic receipt, and sends confirmation email to partner.
+'''
+verify = "it displays pending payout requests with Fraud Risk Score Pills (`🟢 Low (0-29)`, `🟡 Mid (30-69)`, `🔴 High (70-100)`), bank name match indicator (`100% Match` vs `Name Mismatch`), and tax deduction calculation (10% PIT for > 2M VND)"
+covers = ["R94", "R101", "R102", "R103", "R116"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "25-3-affiliate-partner-payout-desk-anti-fraud-engine"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Realtime LLM Token Cost, Proxy Health & Celery Queue Telemetry"
+description = '''
+- **User Value:** Superadmin can monitor real-time AI infrastructure costs, gross margins per model/workspace, proxy pool availability, and Celery worker queue health with emergency controls.
+
+Acceptance criteria (v6):
+- Given: `/admin/telemetry`,  
+    When: loaded,  
+    Then: it displays real-time aggregate LLM cost graphs (OpenAI, Anthropic, Google, DeepSeek), token consumption by workspace, and live gross margin tracking.
+  - Given: the Proxy Pool monitor,  
+    When: displayed,  
+    Then: it lists active SOCKS5/HTTP proxies with latency (ms), bandwidth (GB), and success rate (%), providing 1-click `Rotate Dead Proxies`.
+  - Given: Celery Worker & Queue section,  
+    When: tasks stall in Dead Letter Queue (DLQ),  
+    Then: it shows workload bars and provides a safe 2-second long-press `Purge Dead Tasks` action with breakdown.
+'''
+verify = "it displays real-time aggregate LLM cost graphs (OpenAI, Anthropic, Google, DeepSeek), token consumption by workspace, and live gross margin tracking"
+covers = ["R94", "R101", "R102", "R103", "R116"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "25-4-realtime-llm-token-cost-proxy-health-celery-queue"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Dynamic Scraper Rule Engine & ReDoS Sandbox"
+description = '''
+- **User Value:** Superadmin can update CSS selectors, request delays, and retry policies for scrapers (Batdongsan, Chotot, TopCV, Muaban) live on the dashboard without redeploying backend code.
+
+Acceptance criteria (v6):
+- Given: `/admin/scrapers/rules`,  
+    When: updating a platform's extraction schema or CSS selector,  
+    Then: backend validates syntax via `cssselect.parse` and runs a ReDoS Benchmark Sandbox (< 50ms limit with `google-re2`).
+  - Given: a valid rule update,  
+    When: saved to Postgres `JSONB`,  
+    Then: backend publishes a Redis Pub/Sub event `scraper_config_updated`, and active Celery workers refresh their local config cache in < 1s.
+  - Given: an emergency where a platform is blocking all IPs,  
+    When: admin toggles `Emergency Circuit Breaker: Trip`,  
+    Then: all workers immediately pause scraping on that target platform.
+'''
+verify = "backend validates syntax via `cssselect.parse` and runs a ReDoS Benchmark Sandbox (< 50ms limit with `google-re2`)"
+covers = ["R94", "R101", "R102", "R103", "R116"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "25-5-dynamic-scraper-rule-engine-redos-sandbox"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Security Audit Trail Logs & In-App Broadcast Announcements"
+description = '''
+- **User Value:** Full compliance audit logging for PDPD Decree 13, global DNC blacklist management, and 1-click in-app banner announcements for system maintenance or promotional campaigns.
+
+Acceptance criteria (v6):
+- Given: `/admin/audit-logs`,  
+    When: queried,  
+    Then: it provides an immutable timeline of all admin and impersonation actions with dual-principal tracking (`actor_id`, `subject_id`, IP, timestamp, diff payload).
+  - Given: the Global DNC Blacklist manager,  
+    When: admin adds a VIP phone number, domain, or tax code,  
+    Then: the entry synchronizes immediately to the global blacklist cache, suppressing all outbound scraping and messaging system-wide.
+  - Given: `/admin/broadcasts`,  
+    When: admin creates an announcement banner (Maintenance / Promo),  
+    Then: the banner mounts on top of `/dashboard/*` for targeted or all workspaces via Zero-cache realtime push.
+'''
+verify = "it provides an immutable timeline of all admin and impersonation actions with dual-principal tracking (`actor_id`, `subject_id`, IP, timestamp, diff payload)"
+covers = ["R94", "R101", "R102", "R103", "R116"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "25-6-security-audit-trail-logs-in-app-broadcast-announc"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Third-Party Health & Operations Dashboard"
+description = '''
+- **User Value:** Platform superadmin can monitor the health of every third-party integration (LLM/embedding models, scrapers, proxies, connectors, messaging, payments, storage, infrastructure) from a unified dashboard with real-time status, drill-down, and alerting.
+
+Acceptance criteria (v6):
+- Given: `/admin/telemetry` is loaded,
+    When: the dashboard renders,
+    Then: it shows tabbed sections: Infrastructure, LLM/AI, Scrapers, Connectors, Messaging, Payments, Storage, and a top Active Alerts banner.
+  - Given: a probe target (e.g. `azure/gpt-5.1`, `batdongsan.scrape`, `chainlens/research`, `telegram/bot`),
+    When: the scheduler runs,
+    Then: it records `latency_ms`, `status` (`healthy`/`degraded`/`unavailable`/`not_configured`/`disabled`), `error_rate_15m`, and `last_error`.
+  - Given: a critical service fails 2 consecutive probes,
+    When: the alert engine evaluates rules,
+    Then: it creates an `admin_health_alerts` row and dispatches via configured channels (in-app, email, Telegram, Slack).
+  - Given: the superadmin clicks a service card,
+    When: the drill-down opens,
+    Then: it displays a 24h latency/success-rate chart and recent error logs.
+- **Consequences:**
+  - New `app/services/health/` module with `ThirdPartyHealthService`, `HealthProbeScheduler`, `HealthProbeRegistry`, `HealthResultStore`, `AdminHealthAlertEngine`.
+  - New or extended admin routes (`admin_telemetry_routes.py` or `admin_operations_routes.py`) and frontend tabbed `/admin/telemetry` page.
+  - DB migrations for `admin_health_status`, `admin_health_history`, `admin_health_alert_rules`, `admin_health_alerts`.
+  - Reuses `CapabilityRegistry` to discover probe targets; reuses Generic Alert Engine (`app/alerts/`) for rule scheduling and notification.
+  - Reuses `model_connection_service` for model/connection verification, `admin_telemetry_service` for proxy/celery, `hybrid_llm_router._vllm_health()` for vLLM.
+- **Dependencies:** Story 25.4 (Realtime Telemetry), Story 6.8 (Generic Alert Engine), Story 8.11 (Global Model Config), Story 26.3 (Hybrid LLM Router — optional for vLLM health).
+'''
+verify = "it shows tabbed sections: Infrastructure, LLM/AI, Scrapers, Connectors, Messaging, Payments, Storage, and a top Active Alerts banner"
+covers = ["R94", "R101", "R102", "R103", "R116"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "25-7-third-party-health-operations-dashboard"
+

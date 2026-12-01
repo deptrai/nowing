@@ -8,10 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from app.auth.context import AuthContext
-from app.capabilities.chainlens.pulse_feed.executor import (
-    PulseFeedExecutor,
-    build_pulse_feed_executor,
-)
+from app.db import Permission, WorkspaceMembership
+from app.dependencies.auth import RequirePermission
+from app.capabilities.chainlens.pulse_feed.executor import PulseFeedExecutor
 from app.capabilities.chainlens.pulse_feed.schemas import (
     PulseAngleResponse,
     PulseFeedInput,
@@ -27,7 +26,7 @@ router = APIRouter(
     tags=["pulse_feed"],
 )
 
-_executor = build_pulse_feed_executor()
+_executor = PulseFeedExecutor()
 
 
 class PulseResearchRequest(BaseModel):
@@ -57,6 +56,12 @@ async def get_pulse_feed(
     cursor: str | None = Query(None, description="ISO datetime cursor"),
     limit: int = Query(20, ge=1, le=50),
     auth: AuthContext = Depends(require_session_context),
+    _membership: WorkspaceMembership = Depends(
+        RequirePermission(
+            Permission.LEADS_READ.value,
+            "You don't have permission to view this workspace's pulse feed",
+        )
+    ),
     executor: PulseFeedExecutor = Depends(_get_executor),
 ) -> PulseFeedOutput:
     """Fetch curated news items and proactive market intelligence."""
@@ -73,6 +78,12 @@ async def get_pulse_item_angles(
     workspace_id: int,
     item_id: str,
     auth: AuthContext = Depends(require_session_context),
+    _membership: WorkspaceMembership = Depends(
+        RequirePermission(
+            Permission.LEADS_READ.value,
+            "You don't have permission to view this workspace's pulse feed",
+        )
+    ),
     executor: PulseFeedExecutor = Depends(_get_executor),
 ) -> list[PulseAngleResponse]:
     """Retrieve available deep research angles and credit hints for an item."""
@@ -87,6 +98,12 @@ async def run_pulse_angle_research(
     workspace_id: int,
     req: PulseResearchRequest,
     auth: AuthContext = Depends(require_session_context),
+    _membership: WorkspaceMembership = Depends(
+        RequirePermission(
+            Permission.LEADS_WRITE.value,
+            "You don't have permission to run research in this workspace",
+        )
+    ),
 ) -> dict:
     """Stream a deep-research report for a chosen Pulse feed angle.
 

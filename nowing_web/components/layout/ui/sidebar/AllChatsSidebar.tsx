@@ -222,7 +222,7 @@ function AllChatsContent({ workspaceId, className }: AllChatsContentProps) {
 	const isLoading = isSearchMode ? isLoadingSearch : isLoadingThreads;
 	const error = isSearchMode ? searchError : threadsError;
 
-	const selectedFilterLabel = showArchived ? "Archived" : "Active";
+	const selectedFilterLabel = showArchived ? t("x_archived") : t("x_active");
 
 	return (
 		<div className={cn("flex h-full min-h-0 w-full flex-1 flex-col", className)}>
@@ -248,7 +248,7 @@ function AllChatsContent({ workspaceId, className }: AllChatsContentProps) {
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="end" className="w-32">
 								<DropdownMenuItem onClick={() => setShowArchived(false)}>
-									<span className="flex-1">Active</span>
+									<span className="flex-1">{t("x_active")}</span>
 									<Check
 										className={cn(
 											"h-4 w-4 text-primary",
@@ -302,7 +302,7 @@ function AllChatsContent({ workspaceId, className }: AllChatsContentProps) {
 								className="flex items-center gap-2.5 rounded-md px-3 py-2.5"
 							>
 								<Skeleton className="h-4 w-4 shrink-0 rounded" />
-								<Skeleton className="h-5 rounded" style={{ width: `${titleWidth}%` }} /> // pi-lens-ignore: ast-grep:inline-styles -- dynamic search highlight position
+								<Skeleton className="h-5 rounded" style={{ width: `${titleWidth}%` }} /> {/* pi-lens-ignore: ast-grep:inline-styles -- dynamic search highlight position */}
 							</div>
 						))}
 					</div>

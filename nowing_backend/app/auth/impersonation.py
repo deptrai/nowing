@@ -33,7 +33,7 @@ def create_impersonation_token(
         "iat": int(datetime.now(UTC).timestamp()),
         "exp": int(datetime.now(UTC).timestamp()) + ttl_seconds,
         "impersonated_by": str(admin_user.id),
-        "target_user": str(target_user.id),
+        "target_user": target_user.email,
         "is_impersonation": True,
         "ticket_ref": ticket_ref,
     }

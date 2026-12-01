@@ -240,8 +240,8 @@ Vui lòng xuất kết quả theo định dạng JSON với cấu trúc:
             model=target_model,
             messages=messages,
             temperature=0.2,
-            max_tokens=2000,
-            timeout=25.0,
+            max_tokens=6000,
+            timeout=120.0,
             response_format={"type": "json_object"},
         )
 

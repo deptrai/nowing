@@ -219,10 +219,11 @@ export function useConnectorEdit({ base }: UseConnectorEditOptions): UseConnecto
 					},
 				});
 
-				let indexingDescription = "Settings saved.";
+				let indexingDescription = t("connector.settings_saved");
+				let reindexingStarted = false;
 
 				if (!editingConnector.is_indexable) {
-					indexingDescription = "Settings saved.";
+					indexingDescription = t("connector.settings_saved");
 				} else if (
 					editingConnector.connector_type === "GOOGLE_DRIVE_CONNECTOR" ||
 					editingConnector.connector_type === "COMPOSIO_GOOGLE_DRIVE_CONNECTOR" ||
@@ -260,14 +261,16 @@ export function useConnectorEdit({ base }: UseConnectorEditOptions): UseConnecto
 							},
 						});
 						const totalItems = (selectedFolders?.length || 0) + (selectedFiles?.length || 0);
-						indexingDescription = `Re-indexing started for ${totalItems} item(s).`;
+						reindexingStarted = true;
+						indexingDescription = t("connector.reindexing_started_items", { count: totalItems });
 					}
 				} else if (editingConnector.connector_type === "WEBCRAWLER_CONNECTOR") {
 					await indexConnector({
 						connector_id: editingConnector.id,
 						queryParams: { workspace_id: workspaceId },
 					});
-					indexingDescription = "Re-indexing started with updated configuration.";
+					reindexingStarted = true;
+					indexingDescription = t("connector.reindexing_started_config");
 				} else if (startDateStr || endDateStr) {
 					await indexConnector({
 						connector_id: editingConnector.id,
@@ -277,13 +280,11 @@ export function useConnectorEdit({ base }: UseConnectorEditOptions): UseConnecto
 							end_date: endDateStr,
 						},
 					});
-					indexingDescription = "Re-indexing started with new date range.";
+					reindexingStarted = true;
+					indexingDescription = t("connector.reindexing_started_date_range");
 				}
 
-				if (
-					editingConnector.is_indexable &&
-					(indexingDescription.includes("Re-indexing") || indexingDescription.includes("indexing"))
-				) {
+				if (editingConnector.is_indexable && reindexingStarted) {
 					trackIndexWithDateRangeStarted(
 						Number(workspaceId),
 						editingConnector.connector_type,
@@ -302,7 +303,7 @@ export function useConnectorEdit({ base }: UseConnectorEditOptions): UseConnecto
 				}
 
 				const frequencyLabel = getFrequencyLabel(frequencyMinutes);
-				const toastTitle = `${editingConnector.name} updated successfully`;
+				const toastTitle = t("connector.updated_successfully", { name: editingConnector.name });
 				toast.success(toastTitle, {
 					description: periodicEnabled
 						? `${t("connector.sync_enabled_every", { freq: frequencyLabel })} ${indexingDescription}`
@@ -363,8 +364,8 @@ export function useConnectorEdit({ base }: UseConnectorEditOptions): UseConnecto
 
 				toast.success(
 					editingConnector.connector_type === "MCP_CONNECTOR"
-						? `${editingConnector.name} MCP server removed successfully`
-						: `${editingConnector.name} disconnected successfully`
+						? t("connector.mcp_server_removed", { name: editingConnector.name })
+						: t("connector.disconnected_successfully", { name: editingConnector.name })
 				);
 
 				if (editingConnector.connector_type === "MCP_CONNECTOR" && cameFromMCPList) {

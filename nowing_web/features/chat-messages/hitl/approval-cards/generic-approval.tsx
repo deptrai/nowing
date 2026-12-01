@@ -74,6 +74,7 @@ function GenericApprovalCardView({
 	onDecision: (decision: HitlDecision) => void;
 }) {
 	const t = useTranslations("layout");
+	const tc = useTranslations("chatMessages");
 	const { phase, setProcessing, setRejected } = useHitlPhase(interruptData);
 	const [editedParams, setEditedParams] = useState<Record<string, unknown>>(args);
 	const [isEditing, setIsEditing] = useState(false);
@@ -141,7 +142,7 @@ function GenericApprovalCardView({
 								: displayName}
 					</p>
 					{phase === "processing" ? (
-						<TextShimmerLoader text={t("x_executing")} size="sm" />
+						<TextShimmerLoader text={tc("x_executing")} size="sm" />
 					) : phase === "complete" ? (
 						<p className="text-xs text-muted-foreground mt-0.5">{t("x_action_completed")}</p>
 					) : phase === "rejected" ? (

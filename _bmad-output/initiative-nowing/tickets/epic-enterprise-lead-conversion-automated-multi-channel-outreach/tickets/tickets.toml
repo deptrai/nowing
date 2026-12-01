@@ -1,0 +1,192 @@
+# Epic 24 — Enterprise Lead Conversion, Automated Multi-Channel Outreach & Team CRM Ecosystem
+
+[[entry]]
+id = 1
+type = "story"
+title = "Multi-Channel Drip Outreach Campaign Engine (Sequence Backend"
+description = '''
+- **User Value:** Sales teams and researchers can define automated multi-step outreach Sequences (Email in MVP; Zalo ZNS and Telegram reserved behind feature gates) with conditional delays, quiet-hour compliance, and real-time opt-out/reply handling.
+
+Acceptance criteria (v6):
+- Given: an active lead list in Nowing Workspace,  
+    When: a user creates a new Sequence,  
+    Then: the UI provides a visual cadence editor to configure `send_email`, `wait`, and `condition` steps; the `email` channel is active and `zalo`/`telegram` are deferred with feature-gate messaging.
+  - Given: a scheduled step due outside 08:00 – 21:30 (Asia/Ho_Chi_Minh),  
+    When: `SequencerService.calculate_step_eta()` evaluates the step,  
+    Then: it defers execution to `08:05 + uniform(0, 1800)` seconds next morning.
+  - Given: an active enrollment and an inbound opt-out keyword (`STOP`, `HUY`, `NGUNG`, `UNSUBSCRIBE`) or reply,  
+    When: the inbound event arrives,  
+    Then: `SequencerService.handle_inbound_interruption()` acquires a Redis lock, performs an OCC version update, writes a `WorkspaceDncRecord` if opt-out, and halts future steps.
+  - Given: an existing sequence,  
+    When: the analytics view loads,  
+    Then: the backend returns `SequenceAnalyticsResponse` with `total_enrolled`, `active_scheduled`, `delivered_count`, `responded_count`, `unsubscribed_count`, `failed_count`, `total_cost_micros`.
+'''
+verify = "the UI provides a visual cadence editor to configure `send_email`, `wait`, and `condition` steps; the `email` channel is active and `zalo`/`telegram` are deferred with feature-gate messaging"
+covers = ["R33", "R34", "R92", "R93"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "24-1-multi-channel-drip-outreach-campaign-engine-sequen"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Waterfall Phone & B2B Tax Code (MST) Corporate Verification Engine"
+description = '''
+- **User Value:** Automatically enrich scraped leads with verified phone numbers, Zalo registration status, and corporate legal entity details (Tax Code / MST, charter capital, legal representative, operating status) to maximize lead quality.
+
+Acceptance criteria (v6):
+- Given: raw lead records with business names or addresses,  
+    When: enrichment is triggered,  
+    Then: `CorporateVerificationService` queries official business registries / masothue API with proxy rotation and Redis caching (TTL 7d), attaching MST, founding date, legal rep, and active status.
+  - Given: phone numbers discovered (including legacy 11-digit numbers converted to 2018 10-digit prefixes),  
+    When: the 3-tier Waterfall executes (Listing Phone ➔ Zalo UID Check ➔ Masothue Rep Phone),  
+    Then: it verifies carrier format, eliminates invalid/disposable numbers, and cross-checks with `workspace_dnc_records` and `global_dnc_records` (Fail-closed).
+  - Given: enriched data,  
+    When: saved,  
+    Then: Zero-cache updates the Table Matrix with verified badges (Green Check for MST & Zalo active).
+'''
+verify = "`CorporateVerificationService` queries official business registries / masothue API with proxy rotation and Redis caching (TTL 7d), attaching MST, founding date, legal rep, and active status"
+covers = ["R33", "R34", "R92", "R93"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "24-2-waterfall-phone-b2b-tax-code-mst-corporate-verific"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Multi-Seat Team CRM Pipeline & Shared Workspace Credit Pooling"
+description = '''
+- **User Value:** Enable agencies and sales teams to collaborate in real-time on a shared Kanban pipeline, assign leads via Round-robin, track conversation history, and share a central workspace credit wallet with granular per-member caps.
+
+Acceptance criteria (v6):
+- Given: `/dashboard/[workspace_id]/leads/pipeline`,  
+    When: loaded,  
+    Then: it renders a reactive Kanban board with stages: `New Lead`, `Contacted`, `Qualified`, `Won`, `Lost`, with drag-and-drop column movement synced via Zero-cache and protected by Optimistic Concurrency Control (`version` column).
+  - Given: new batch of leads imported from scrapers or chat,  
+    When: auto-assignment is enabled,  
+    Then: `LeadAssignmentService` distributes leads evenly across active team members (`is_accepting_leads=True` and `current_leads < capacity`) using Round-Robin logic.
+  - Given: workspace billing,  
+    When: team members initiate scraping or AI enrichment,  
+    Then: costs debit from `workspaces.credit_micros_balance` with Two-Phase Reservation and atomic check against `workspace_memberships.monthly_spend_cap_micros`.
+'''
+verify = "it renders a reactive Kanban board with stages: `New Lead`, `Contacted`, `Qualified`, `Won`, `Lost`, with drag-and-drop column movement synced via Zero-cache and protected by Optimistic Concurrency Control (`version` column)"
+covers = ["R33"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "24-3-multi-seat-team-crm-pipeline-shared-workspace-cred"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Nowing Lead Clipper"
+description = '''
+- **User Value:** Sales reps and sourcers browsing Facebook Groups, LinkedIn, Batdongsan.com.vn, or TopCV can capture leads, posts, and contact information directly into their Nowing Workspace table with 1 click.
+
+Acceptance criteria (v6):
+- Given: the Nowing Chrome Extension (Manifest V3) installed and authenticated with `leads:clipper:write` scoped PAT,  
+    When: browsing a supported platform (Facebook Group post, Batdongsan listing, TopCV candidate/company),  
+    Then: Content Script injects a non-intrusive floating `⚡ Clip to Nowing` button and sends parsed DOM to Background Service Worker.
+  - Given: the user clicks `Clip to Nowing`,  
+    When: Background Service Worker dispatches REST payload to `POST /api/v1/workspaces/{id}/leads/clip`,  
+    Then: backend enforces deduplication hash `SHA256(workspace_id + source_url + phone)`, streams the new row into the active Nowing table within 500ms, and queues offline if disconnected.
+'''
+verify = "Content Script injects a non-intrusive floating `⚡ Clip to Nowing` button and sends parsed DOM to Background Service Worker"
+covers = ["R33", "R34", "R92", "R93"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "24-4-nowing-lead-clipper"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Vertical Playbook Marketplace & Community Workflow Templates"
+description = '''
+- **User Value:** Users can browse, install, and execute pre-built 1-click workflows tailored to specific industries (Real Estate Brokerage, IT Headhunting, B2B SaaS Sales, E-Commerce Price Monitoring).
+
+Acceptance criteria (v6):
+- Given: `/dashboard/[workspace_id]/playbooks/marketplace`,  
+    When: viewed,  
+    Then: it displays categorized cards (Bất Động Sản, Tuyển Dụng Nhân Sự, B2B Sales, E-Commerce) with verified tags, run counts, estimated credit cost preview, and `max_leads_per_run <= 200` safety caps.
+  - Given: a user selects a playbook (e.g. *"Săn nhà phố ngộp giá & tự động gửi Zalo môi giới"*),  
+    When: clicking `Install & Run`,  
+    Then: it generates a schema-driven input modal from `inputs_schema`, collects parameters (Khu vực, Ngân sách), and initiates the multi-step orchestrator pipeline.
+'''
+verify = "it displays categorized cards (Bất Động Sản, Tuyển Dụng Nhân Sự, B2B Sales, E-Commerce) with verified tags, run counts, estimated credit cost preview, and `max_leads_per_run <= 200` safety caps"
+covers = ["R33", "R34", "R92", "R93"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "24-5-vertical-playbook-marketplace-community-workflow-t"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Two-Way AI Outreach Auto-Reply Agent"
+description = '''
+- **User Value:** Automated AI Agent that listens to incoming prospect replies on Zalo OA and Telegram, intelligently answers inquiries based on the workspace's uploaded documents/FAQ, and escalates hot leads to human sales reps.
+
+Acceptance criteria (v6):
+- Given: an incoming message from an outreach prospect via Zalo OA or Telegram Bot,  
+    When: received,  
+    Then: Webhook returns `HTTP 200 OK` in < 100ms, aggregates rapid-fire messages via Redis Debounce Buffer (3s window), and triggers asynchronous RAG grounding with Cosine Similarity `>= 0.75` and `temperature = 0.0`.
+  - Given: prospect intent indicating strong buying signal (e.g. *"Báo giá cho tôi"*, *"Hẹn xem nhà"*) or asking ungrounded pricing terms,
+'''
+verify = "Webhook returns `HTTP 200 OK` in < 100ms, aggregates rapid-fire messages via Redis Debounce Buffer (3s window), and triggers asynchronous RAG grounding with Cosine Similarity `>= 0.75` and `temperature = 0.0`"
+covers = ["R33", "R34", "R92", "R93"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "24-6-two-way-ai-outreach-auto-reply-agent"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Multi-Channel Drip Outreach Campaign Engine"
+description = '''
+- **User Value:** Sales teams and researchers can define automated multi-step outreach cadences across Zalo ZNS, Telegram Bot, and Email with AI-personalized copy, conditional delays (e.g. "Wait 2 days for reply"), and automated status transitions.
+
+Acceptance criteria (v6):
+- Given: an active lead list in Nowing Workspace,  
+    When: a user creates a new Drip Campaign,  
+    Then: the UI provides a visual cadence editor to configure Step 1 (Approved Zalo ZNS Template / Telegram Bot), Step 2 (Conditional Wait 48h if no reply), and Step 3 (Follow-up Email or Sale task creation).
+  - Given: campaign execution within 08:00 – 21:30 (Asia/Ho_Chi_Minh),  
+    When: dispatching each step,  
+    Then: `DripCampaignSchedulerService` dynamically maps pre-approved template variables, defers execution to 08:05 next morning if scheduled during quiet hours, and attempts fallback channels on permanent delivery errors.
+  - Given: a prospect responding to any step or sending an opt-out keyword (`STOP`, `HUY`, `NGUNG`, `UNSUBSCRIBE`),  
+    When: the inbound webhook event arrives,  
+    Then: Redis distributed lock `campaign:lock:enrollment:{id}` and `SELECT FOR UPDATE` prevent race conditions, transition the campaign state to `responded` / `unsubscribed`, and halt further automated follow-up steps.
+'''
+verify = "the UI provides a visual cadence editor to configure Step 1 (Approved Zalo ZNS Template / Telegram Bot), Step 2 (Conditional Wait 48h if no reply), and Step 3 (Follow-up Email or Sale task creation)"
+covers = ["R34"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "24-7-multi-channel-drip-outreach-campaign-engine"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Browser Operator CDP Tool for DSH Crawl + Human Live Takeover"
+description = '''
+- (a) `app/capabilities/browser_operator/` (`definition.py`, `schemas.py`, `executor.py`) đăng ký CDP tool với các action `navigate`, `click`, `fill`, `scroll`, `extract`, `take_screenshot`, `detect_challenge`.
+
+Acceptance criteria (v6):
+- (a) `app/capabilities/browser_operator/` (`definition.py`, `schemas.py`, `executor.py`) đăng ký CDP tool với các action `navigate`, `click`, `fill`, `scroll`, `extract`, `take_screenshot`, `detect_challenge`.
+- (b) `app/agents/chat/multi_agent_chat/subagents/builtins/web_crawler/system_prompt.md` hướng dẫn subagent gọi `browser_operator.execute` khi user yêu cầu điều khiển trình duyệt (`mở trang`, `click`, `scroll`, `screenshot`, etc.).
+- (c) `GET /api/v1/dsh/cdp/stream` (SSE) và `POST /api/v1/dsh/cdp/result` (REST) kết nối backend với extension; kết quả chứa `requires_human`/`challenge` khi gặp CAPTCHA/2FA.
+- (d) Chrome extension `background/cdp-bridge.ts` dùng `fetch` SSE reader, `chrome.debugger`, tìm/focus tab theo hostname, tạo tab mới nếu cần, tự động detect challenge signature, retry khi gửi kết quả.
+- (e) UI Human Live Takeover trong `popup.tsx` cho phép user tạm dừng/resume khi gặp challenge (hiện tại lưu `activeMissionId` để popup render nút "Release Control"; dashboard popover vẫn là công việc mở rộng).
+- (f) `app/tasks/dsh_worker_browser_operator.py` / `dsh_worker_langgraph.py` giữ nguyên làm DSH subgraph wrapper gọi capability.
+---
+'''
+verify = "(a) `app/capabilities/browser_operator/` (`definition.py`, `schemas.py`, `executor.py`) đăng ký CDP tool với các action `navigate`, `click`, `fill`, `scroll`, `extract`, `take_screenshot`, `detect_challenge`."
+covers = ["R33", "R34", "R92", "R93"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "24-8-browser-operator-cdp-tool-for-dsh-crawl-human-live"
+

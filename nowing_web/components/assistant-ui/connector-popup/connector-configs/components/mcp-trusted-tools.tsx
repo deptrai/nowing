@@ -43,8 +43,7 @@ export const MCPTrustedTools: FC<MCPTrustedToolsProps> = ({ connector }) => {
 
 			<div className="rounded-xl border border-border bg-slate-400/5 dark:bg-white/5 p-3 sm:p-6 space-y-4">
 				<p className="text-[10px] sm:text-xs text-muted-foreground">
-					Tools listed here skip the approval prompt during chat. Trust is granted by clicking
-					"Always Allow" on an approval card; revoke it here to require approval again.
+					{t("trusted_tools_desc")}
 				</p>
 
 				{trustedTools.length === 0 ? (

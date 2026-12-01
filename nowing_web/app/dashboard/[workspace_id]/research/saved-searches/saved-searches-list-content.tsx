@@ -8,11 +8,15 @@ import {
 	Clock,
 	LineChart,
 	Newspaper,
+	Pause,
+	Play,
 	Plus,
 	Search,
 	ShoppingBag,
 	Tag,
+	Trash2,
 } from "lucide-react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import CreateFromTemplateModal from "@/components/alerts/CreateFromTemplateModal";
@@ -39,6 +43,27 @@ export function SavedSearchesListContent({ workspaceId }: SavedSearchesListConte
 		queryFn: () => baseApiService.get(`/workspaces/${workspaceId}/alert-rules`),
 		staleTime: 30_000,
 	});
+
+	// Rule card actions: toggle pause/resume via PUT, delete via DELETE.
+	// Buttons live inside a Link-wrapped card so they must swallow the click.
+	const handleToggle = async (e: React.MouseEvent, rule: AlertRule) => {
+		e.preventDefault();
+		e.stopPropagation();
+		await baseApiService.put(
+			`/workspaces/${workspaceId}/alert-rules/${rule.id}`,
+			undefined,
+			{ body: { enabled: !rule.enabled } }
+		);
+		refetch();
+	};
+
+	const handleDelete = async (e: React.MouseEvent, rule: AlertRule) => {
+		e.preventDefault();
+		e.stopPropagation();
+		if (!window.confirm(t("delete_rule_confirm", { name: rule.name }))) return;
+		await baseApiService.delete(`/workspaces/${workspaceId}/alert-rules/${rule.id}`);
+		refetch();
+	};
 
 	const getCategoryIcon = (cap: string) => {
 		if (cap.includes("cafef") || cap.includes("vietstock")) {
@@ -107,7 +132,12 @@ export function SavedSearchesListContent({ workspaceId }: SavedSearchesListConte
 					data-testid="alert-rules-grid"
 				>
 					{rules.map((rule) => (
-						<Card key={rule.id} className="hover:shadow-xs transition-shadow">
+						<Link
+							key={rule.id}
+							href={`/dashboard/${workspaceId}/research/saved-searches/${rule.id}`}
+							className="block"
+						>
+						<Card className="hover:shadow-xs transition-shadow">
 							<CardContent className="p-5 space-y-3">
 								<div className="flex items-start justify-between gap-2">
 									<div className="flex items-center gap-2 min-w-0">
@@ -147,8 +177,36 @@ export function SavedSearchesListContent({ workspaceId }: SavedSearchesListConte
 										{rule.notification_channels.join(", ")}
 									</span>
 								</div>
+
+								<div className="flex items-center justify-end gap-1 pt-1">
+									<Button
+										variant="ghost"
+										size="icon"
+										className="h-7 w-7"
+										title={rule.enabled ? t("pause_rule") : t("resume_rule")}
+										aria-label={rule.enabled ? t("pause_rule") : t("resume_rule")}
+										onClick={(e) => handleToggle(e, rule)}
+									>
+										{rule.enabled ? (
+											<Pause className="h-3.5 w-3.5" />
+										) : (
+											<Play className="h-3.5 w-3.5" />
+										)}
+									</Button>
+									<Button
+										variant="ghost"
+										size="icon"
+										className="h-7 w-7 text-destructive hover:text-destructive"
+										title={t("delete_rule")}
+										aria-label={t("delete_rule")}
+										onClick={(e) => handleDelete(e, rule)}
+									>
+										<Trash2 className="h-3.5 w-3.5" />
+									</Button>
+								</div>
 							</CardContent>
 						</Card>
+						</Link>
 					))}
 				</div>
 			)}

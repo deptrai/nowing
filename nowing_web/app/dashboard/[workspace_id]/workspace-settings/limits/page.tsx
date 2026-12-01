@@ -1,5 +1,3 @@
-"use client";
-
 import { WorkspaceLimitsManager } from "@/components/settings/workspace-limits-manager";
 
 interface LimitsPageProps {

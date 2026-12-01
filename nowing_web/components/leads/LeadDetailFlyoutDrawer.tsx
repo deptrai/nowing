@@ -571,7 +571,9 @@ export const LeadDetailFlyoutDrawer: React.FC<LeadDetailFlyoutDrawerProps> = ({
 														<span
 															className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded ${badgeBg}`}
 														>
-															{act.activity_type}
+															{t.has(`activity_type.${act.activity_type}`)
+																? t(`activity_type.${act.activity_type}`)
+																: act.activity_type}
 														</span>
 														<span className="text-[10px] text-muted-foreground font-mono">
 															{new Date(act.created_at).toLocaleTimeString("vi-VN", {

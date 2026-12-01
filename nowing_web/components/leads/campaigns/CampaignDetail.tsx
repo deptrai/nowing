@@ -261,9 +261,11 @@ export function CampaignDetail({
 	const doResume = () =>
 		runAction(
 			() =>
-				leadsApiService.updateCampaign(workspaceId, campaignId, {
-					status: "scheduled",
-				}),
+				campaign?.launch_config?.schedule_type === "recurring"
+					? leadsApiService.updateCampaign(workspaceId, campaignId, {
+							status: "scheduled",
+						})
+					: leadsApiService.launchCampaign(workspaceId, campaignId),
 			"campaign_actions_resumed"
 		);
 	const doArchive = () =>
@@ -541,7 +543,7 @@ export function CampaignDetail({
 										return (
 											<TableRow key={run.id}>
 												<TableCell>
-													<Badge variant={rb.variant}>{run.status}</Badge>
+													<Badge variant={rb.variant}>{t(`campaigns_run_status_${run.status}`)}</Badge>
 												</TableCell>
 												<TableCell>{run.trigger}</TableCell>
 												<TableCell>{fmtDateTime(run.started_at)}</TableCell>

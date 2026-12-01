@@ -273,3 +273,196 @@ async def resolve_exec_status(
                 if status is not None:
                     return status
     return getattr(adapter, "last_execution_status", "ok")
+
+
+# ---------------------------------------------------------------------------
+# Medirus unified-shape coercion (infra hardening, 2026-11-18).
+#
+# When ``MEDIRUS_USE_UNIFIED_DISPATCH`` is on, classified/social platform items
+# arrive in Medirus' canonical post schema — keys like ``externalId``,
+# ``authorName``, ``content``, ``postUrl``, ``publishedAt``, ``metadata`` —
+# instead of each scraper's local shape (``title``, ``price_value``,
+# ``account_name``...). Adapters whose ``normalize_lead`` only reads local keys
+# silently produce all-None leads. ``is_medirus_unified_shape`` detects the
+# canonical shape and ``medirus_unified_to_common`` rewrites it into a superset
+# dict carrying every alias key the adapters already read, so existing
+# normalize/extract code paths work unchanged.
+# ---------------------------------------------------------------------------
+
+MEDIRUS_UNIFIED_SIGNATURE_KEYS: frozenset[str] = frozenset(
+    {
+        "externalId",
+        "postUrl",
+        "authorName",
+        "authorId",
+        "publishedAt",
+        "crawledAt",
+        "dataQuality",
+        "mediaUrls",
+        "viewsCount",
+        "likesCount",
+        "repliesCount",
+        "repostsCount",
+        "platform",
+        "content",
+        "metadata",
+    }
+)
+
+_EMAIL_TOKEN_PATTERN = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+# "Giá: 7,79 tỷ" / "500 triệu" / "1.5 tỷ" / "12 nghìn" / "2tr5"
+_VN_PRICE_PATTERN = re.compile(
+    r"(?:giá|gia|price)\s*:?\s*(\d[\d.,]*)\s*(tỷ|ty|tỉ|triệu|tr|nghìn|nghin|k|đồng|dong|vnđ|vnd)"
+    r"|(\d[\d.,]*)\s*(tỷ|ty|tỉ|triệu|tr|nghìn|nghin|k)\b",
+    re.IGNORECASE,
+)
+
+_VN_PRICE_MULTIPLIERS = {
+    "tỷ": 1e9,
+    "ty": 1e9,
+    "tỉ": 1e9,
+    "triệu": 1e6,
+    "tr": 1e6,
+    "nghìn": 1e3,
+    "nghin": 1e3,
+    "k": 1e3,
+    "đồng": 1.0,
+    "dong": 1.0,
+    "vnđ": 1.0,
+    "vnd": 1.0,
+}
+
+# Labeled content lines used by Medirus scrapers for classified posts:
+# "Địa điểm: ...", "Địa chỉ: ...", "Khu vực: ..."
+_LOCATION_LABEL_PATTERN = re.compile(
+    r"(?:địa điểm|dia diem|địa chỉ|dia chi|khu vực|khu vuc)\s*[:：]\s*(.+)",
+    re.IGNORECASE,
+)
+
+
+def is_medirus_unified_shape(data: dict[str, Any] | None) -> bool:
+    """True when ``data`` looks like a Medirus canonical post record."""
+    if not isinstance(data, dict):
+        return False
+    return len(MEDIRUS_UNIFIED_SIGNATURE_KEYS.intersection(data.keys())) >= 3
+
+
+def _parse_vn_price(text: str) -> float | None:
+    """Parse a Vietnamese price expression (tỷ/triệu/nghìn/đồng) to VND float."""
+    match = _VN_PRICE_PATTERN.search(text)
+    if not match:
+        return None
+    number_raw = match.group(1) or match.group(3) or ""
+    unit = (match.group(2) or match.group(4) or "").lower()
+    multiplier = _VN_PRICE_MULTIPLIERS.get(unit)
+    if not number_raw or multiplier is None:
+        return None
+    # VN convention: comma is the decimal separator for tỷ ("7,79 tỷ"),
+    # dots are thousand separators ("1.500.000"). For triệu+, a trailing
+    # 1-2 digit group after the last separator reads as decimal.
+    cleaned = number_raw.strip()
+    if "," in cleaned:
+        cleaned = cleaned.replace(".", "").replace(",", ".")
+    elif cleaned.count(".") > 1:
+        cleaned = cleaned.replace(".", "")
+    try:
+        return float(cleaned) * multiplier
+    except ValueError:
+        return None
+
+
+def _location_line(content: str) -> str | None:
+    """Return the value of a 'Địa điểm:'/'Địa chỉ:' labeled line, if any."""
+    for line in content.splitlines()[:40]:
+        m = _LOCATION_LABEL_PATTERN.search(line.strip())
+        if m:
+            value = m.group(1).strip()
+            return value[:200] or None
+    return None
+
+
+def medirus_unified_to_common(data: dict[str, Any]) -> dict[str, Any]:
+    """Rewrite a Medirus canonical post record into local-shape alias keys.
+
+    Returns a NEW dict — original keys are preserved and a superset of the
+    alias keys read by chotot/batdongsan/muaban_bds/social adapters is added
+    (``title``, ``account_name``, ``city``, ``price_value``, ``phone``,
+    ``detail_url``, ``listing_id``, ``body``...). Non-unified records must
+    NOT be passed here — gate with :func:`is_medirus_unified_shape`.
+    """
+    content = str(data.get("content") or "")
+    author = data.get("authorName") or data.get("author")
+    url = str(data.get("postUrl") or data.get("url") or "")
+    external_id = data.get("externalId") or data.get("id")
+    metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    title = (lines[0] if lines else str(data.get("title") or ""))[:200]
+
+    phones = extract_phones_from_text(content)
+    price = _parse_vn_price(content)
+    labeled_location = _location_line(content)
+    city = (
+        metadata.get("region_name")
+        or metadata.get("city")
+        or metadata.get("area_name")
+        or data.get("region_name")
+        or labeled_location
+    )
+    email = data.get("authorEmail")
+    if not email:
+        email_match = _EMAIL_TOKEN_PATTERN.search(content)
+        email = email_match.group(0) if email_match else None
+
+    merged = dict(data)
+    merged.update(
+        {
+            # Identity / ids
+            "listing_id": data.get("listing_id") or external_id,
+            "list_id": data.get("list_id") or external_id,
+            "ad_id": data.get("ad_id") or external_id,
+            "external_id": external_id,
+            # Text body
+            "title": data.get("title") or title,
+            "subject": data.get("subject") or title,
+            "body": data.get("body") or content,
+            "description": data.get("description") or content,
+            # Author / company identity — dedupe key convention matches
+            # ``account_name`` in local shapes (per-author collapse).
+            "account_name": data.get("account_name") or author,
+            "contact_name": data.get("contact_name") or author,
+            "seller_name": data.get("seller_name") or author,
+            "company": data.get("company") or author,
+            "company_name": data.get("company_name") or author,
+            "agency_name": data.get("agency_name") or author,
+            # Location
+            "city": data.get("city") or city,
+            "region_name": data.get("region_name") or city,
+            "area_name": data.get("area_name") or city,
+            "location": data.get("location") or labeled_location or city,
+            "address": data.get("address") or labeled_location,
+            # Price
+            "price_value": data.get("price_value") or price,
+            "price": data.get("price") or price,
+            # Contact
+            "phone": data.get("phone") or (phones[0] if phones else None),
+            "contact_phone": data.get("contact_phone")
+            or (phones[0] if phones else None),
+            "email": data.get("email") or email,
+            # URLs
+            "detail_url": data.get("detail_url") or url or None,
+            "url": data.get("url") or url or None,
+            "source_url": data.get("source_url") or url or None,
+            # Timestamps
+            "published_at": data.get("published_at") or data.get("publishedAt"),
+        }
+    )
+    return merged
+
+
+def coerce_medirus_unified(data: dict[str, Any]) -> dict[str, Any]:
+    """Return ``medirus_unified_to_common(data)`` for unified records, else ``data``."""
+    if is_medirus_unified_shape(data):
+        return medirus_unified_to_common(data)
+    return data

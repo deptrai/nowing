@@ -16,6 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useFolderSync } from "@/hooks/use-folder-sync";
 import { useGlobalLoadingEffect } from "@/hooks/use-global-loading";
 import { useElectronAPI } from "@/hooks/use-platform";
+import { AuthorizationError } from "@/lib/error";
 
 export function DashboardClientLayout({
 	children,
@@ -138,6 +139,32 @@ export function DashboardClientLayout({
 	}
 
 	if (setupError) {
+		// 403 = the user is not a member of this workspace — this is an
+		// access problem, not an LLM configuration problem, so show a proper
+		// access-denied screen instead of the misleading config error.
+		if (setupError instanceof AuthorizationError) {
+			return (
+				<div className="flex flex-col items-center justify-center min-h-screen space-y-4">
+					<Card className="w-[400px] bg-background/60 backdrop-blur-sm border-destructive/20">
+						<CardHeader className="pb-2">
+							<CardTitle className="text-xl font-medium text-destructive">
+								{t("workspace_access_denied_title")}
+							</CardTitle>
+							<CardDescription>{t("workspace_access_denied_desc")}</CardDescription>
+						</CardHeader>
+						<CardContent>
+							<button
+								type="button"
+								onClick={() => router.push("/")}
+								className="w-full rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+							>
+								{t("go_home")}
+							</button>
+						</CardContent>
+					</Card>
+				</div>
+			);
+		}
 		return (
 			<div className="flex flex-col items-center justify-center min-h-screen space-y-4">
 				<Card className="w-[400px] bg-background/60 backdrop-blur-sm border-destructive/20">

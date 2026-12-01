@@ -57,7 +57,7 @@ function Watermark() {
 	});
 
 	return (
-		<div style={{ ...WATERMARK_STYLES.container, opacity }}> // pi-lens-ignore: ast-grep:inline-styles -- dynamic style
+		<div style={{ ...WATERMARK_STYLES.container, opacity }}> {/* pi-lens-ignore: ast-grep:inline-styles -- dynamic style */}
 			{/* eslint-disable-next-line @next/next/no-img-element */}
 			<img src="/icon-128.svg" alt="" style={WATERMARK_STYLES.logo} />
 			<span style={WATERMARK_STYLES.text}>Nowing</span>

@@ -1,0 +1,121 @@
+# Epic 27 — Full-Stack Web App Builder, Instant Hosting & Creative Studio
+
+[[entry]]
+id = 1
+type = "story"
+title = "Full-Stack Web App Builder, 1-Click Hosting & Design View Mark Tool"
+description = '''
+
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R72"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "27-1-full-stack-web-app-builder-1-click-hosting-design"
+
+[[entry]]
+id = "1a"
+type = "story"
+title = "Web Builder Chat Mode MVP for Sales & Marketing"
+description = '''
+
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R101", "R102", "R72", "R73"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "27-1a-web-builder-chat-mode-mvp-for-sales-marketing"
+
+[[entry]]
+id = "1b"
+type = "story"
+title = "Web App Build & Preview Runner"
+description = '''
+
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R101", "R102", "R72", "R73"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "27-1b-web-app-build-preview-runner"
+
+[[entry]]
+id = "1c"
+type = "story"
+title = "Web App Container Deploy & Custom CNAME"
+description = '''
+
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R101", "R102", "R72", "R73"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "27-1c-web-app-container-deploy-custom-cname"
+
+[[entry]]
+id = "1d"
+type = "story"
+title = "Web App Mark Tool & JSX AST Mutator"
+description = '''
+
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R101", "R102", "R72", "R73"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "27-1d-web-app-mark-tool-jsx-ast-mutator"
+
+[[entry]]
+id = "2a"
+type = "story"
+title = "Manus Slides Presentation Studio from Chat"
+description = '''
+
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R73"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "27-2a-manus-slides-presentation-studio-from-chat"
+
+[[entry]]
+id = "2b"
+type = "story"
+title = "Speaker Diarization Meeting Minutes from Chat"
+description = '''
+- **Given** người dùng mô tả web app bằng ngôn ngữ tự nhiên, **When** builder sinh code, **Then** một dự án Next.js + Tailwind được ghi vào `/workspace/web-app` và trả về preview URL.
+
+Acceptance criteria (v6):
+**27.1 — Web App Builder:**
+- **Given** người dùng mô tả web app bằng ngôn ngữ tự nhiên, **When** builder sinh code, **Then** một dự án Next.js + Tailwind được ghi vào `/workspace/web-app` và trả về preview URL.
+- **Given** người dùng bấm `Publish`, **When** app vượt qua validation, **Then** nó được deploy lên `https://[app].apps.nowing.net` với chứng chỉ SSL hợp lệ.
+- **Given** Mark Tool đang hoạt động, **When** người dùng bấm một phần tử trên trang, **Then** công cụ bắt bounding box selector và cập nhật JSX AST.
+
+**27.2 — Slides & Meeting Minutes:**
+- **Given** một prompt trình bày, **When** người dùng yêu cầu xuất PPTX, **Then** một file `.pptx` 16:9 được sinh ra với speaker notes và biểu đồ.
+- **Given** một bản ghi cuộc họp, **When** người dùng yêu cầu diarization, **Then** output chứa action items theo từng người nói và tài liệu meeting minutes.
+- **Given** STT service không nhận diện được giọng nói, **When** yêu cầu diarization, **Then** hệ thống trả về kết quả rỗng mà không crash pipeline.
+
+
+> **Prerequisite definitions:**
+> - **Story 20.1** = `NowingIngestService.to_chunks()` + `POST /v1/ingest/scraper` contract.
+> - **Story 20.2** = gap-fill caller + cost allocation (Nowing side).
+> - **Story 20.3** = `NowingPrivateProvider` for `POST /v1/private-data/search`.
+> - **Story 20.4** = `ChainLensServiceAuth` + cost ledger sync.
+> - **Story 6.8** = Generic Alert Engine in Epic 6 Automation infrastructure (scheduler + `RunService` + notification dispatch).
+
+---
+'''
+verify = "một dự án Next.js + Tailwind được ghi vào `/workspace/web-app` và trả về preview URL"
+covers = ["R101", "R102", "R72", "R73"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "27-2b-speaker-diarization-meeting-minutes-from-chat"
+

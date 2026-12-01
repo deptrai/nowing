@@ -256,7 +256,7 @@ def test_chainlens_provider_registered():
     assert spec.transport.value == "OPENAI_COMPATIBLE"
     assert spec.litellm_prefix == "openai"
     assert spec.discovery == "openai_models"
-    assert spec.default_base_url == "https://research-api.chainlens.net/v1"
+    assert spec.default_base_url == "https://api.chainlens.net/v1"
     assert spec.base_url_required is False
     assert spec.auth_style == "bearer"
     assert spec.display_name == "ChainLens"
@@ -287,7 +287,7 @@ def test_chainlens_serialized_by_list_model_providers():
     spec = providers["chainlens"]
     assert isinstance(spec, ModelProviderRead)
     assert spec.transport == "OPENAI_COMPATIBLE"
-    assert spec.default_base_url == "https://research-api.chainlens.net/v1"
+    assert spec.default_base_url == "https://api.chainlens.net/v1"
     assert spec.discovery == "openai_models"
     assert spec.local_only is False
 

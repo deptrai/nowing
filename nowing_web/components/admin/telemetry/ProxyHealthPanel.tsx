@@ -121,7 +121,8 @@ export default function ProxyHealthPanel({ tick }: ProxyHealthPanelProps) {
 										{s.latency_ms?.toLocaleString() ?? "-"}
 									</td>
 									<td className="px-2 text-right font-mono">
-										{(s.success_rate * 100).toFixed(0)}%
+										{/* Backend already returns success_rate on a 0–100 scale. */}
+									{s.success_rate.toFixed(0)}%
 									</td>
 									<td
 										className="px-2 max-w-xs truncate text-xs text-red-600"

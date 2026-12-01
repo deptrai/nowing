@@ -48,7 +48,9 @@ export default function AdminUsersPage() {
 		try {
 			await adminUsersApiService.impersonate(userId, ticketRef.trim());
 			await session.refresh();
-			window.location.href = "/admin/users";
+			// Land on the dashboard: /admin/* is superuser-only, so the
+			// impersonated (non-superuser) session would only see Access Denied.
+			window.location.href = "/dashboard";
 		} catch (e) {
 			alert(e instanceof Error ? e.message : t("impersonation_failed"));
 		}

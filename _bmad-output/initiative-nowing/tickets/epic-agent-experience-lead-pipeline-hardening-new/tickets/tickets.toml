@@ -1,0 +1,169 @@
+# Epic 42 — Agent Experience & Lead Pipeline Hardening `[new]`
+
+[[entry]]
+id = 1
+type = "story"
+title = "PAT-scoped REST batch ingest — verify & harden contract + document persistence guard"
+description = '''
+- **Given** route + auth infra đã tồn tại (`app/routes/lead_batch_routes.py:118` với `RequirePermission(LEADS_WRITE)`; `get_auth_context` `app/users.py:336` đã resolve PAT qua `AuthContext.pat_auth`), **When** caller gửi PAT hợp lệ scope `leads:write` + header `Idempotency-Key` tới endpoint, **Then*
+
+Acceptance criteria (v6):
+- Given: route + auth infra đã tồn tại (`app/routes/lead_batch_routes.py:118` với `RequirePermission(LEADS_WRITE)`; `get_auth_context` `app/users.py:336` đã resolve PAT qua `AuthContext.pat_auth`), When: caller gửi PAT hợp lệ scope `leads:write` + header `Idempotency-Key` tới endpoint, Then: request đi qua `LeadBatchService.ingest_batch` — verify end-to-end bằng test, KHÔNG build lại route (AD-2).
+- And: PAT thiếu scope `leads:write` → 403 rõ ràng; PAT scoped workspace A nhưng path `workspace_id=B` → 403 (cross-workspace injection guard); behavior khi PAT principal không phải workspace member được nêu rõ trong contract.
+- And: batch trộn degenerate + valid leads → **reject-all** `422 {status:'failed', rejected_indexes:[...], reason_map:{idx:reason}}` — policy explicit, không partial-drop lặng lẽ (AD-4).
+- And: idempotency: `UNIQUE(client_id, value_hmac)` + `ON CONFLICT DO NOTHING` — verify constraint tồn tại, nếu chưa thì migration; re-push cùng batch không duplicate lead, không double-debit.
+- And: mọi ingest qua PAT log `actor_pat_token_id` vào ledger để attribution.
+- And: khi embed fails trong `commit_staged_filesystem_state` (doc-persist path), document row vẫn commit với `unindexed: true` flag + có reindex retry (`schedule_reindex` hoặc backfill job + counter) — không nằm unindexed mãi (A3).
+
+**Implementation notes:** Route + PAT resolution đã có sẵn trong code — công việc = verify allowlist/scope path, thêm workspace-match guard, formalize 422 batch-reject shape, verify UNIQUE constraint. Ước: **vừa**.
+'''
+verify = "request đi qua `LeadBatchService.ingest_batch` — verify end-to-end bằng test, KHÔNG build lại route (AD-2)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "42-1-pat-scoped-rest-batch-ingest-verify-harden-contrac"
+
+[[entry]]
+id = 2
+type = "story"
+title = "ToolResultEnvelope — một result contract xuyên mọi boundary"
+description = '''
+- **Given** new module `app/capabilities/core/tool_result.py` với `ToolResultEnvelope` + `from_medirus(result)` + `from_exception(exc)` + hint map (seed: MEDIRUS_4001, 4010, 4030, 5000) **kèm default branch** cho code ngoài seed (`hint_map.get(code, {status:'failed', recovery_hint:'generic: check lo
+
+Acceptance criteria (v6):
+- Given: new module `app/capabilities/core/tool_result.py` với `ToolResultEnvelope` + `from_medirus(result)` + `from_exception(exc)` + hint map (seed: MEDIRUS_4001, 4010, 4030, 5000) **kèm default branch** cho code ngoài seed (`hint_map.get(code, {status:'failed', recovery_hint:'generic: check logs, retry'})`), When: `medirus_gateway._format_result`, `medirus_gateway.execute`, và executor returns chạy, Then: tất cả đều emit envelope đúng contract trên.
+- And: hint map map mỗi code → `{credential_needed, config_file, retest_command}` theo bảng A2 trong plan.
+- And: `dryRun` stub KHÔNG BAO GIỜ trông giống success — envelope phân biệt `preview` vs `executed`.
+- And: unit tests cover 4 seed codes + default branch + generic exception path.
+'''
+verify = "tất cả đều emit envelope đúng contract trên"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "42-2-toolresultenvelope-mot-result-contract-xuyen-moi-b"
+
+[[entry]]
+id = 3
+type = "story"
+title = "`GET /api/v1/scrapers/health` — aggregated channel status"
+description = '''
+- **Given** `runs` table (`app/models/scraper.py:104`) có `capability`, `status`, `error`, `duration_ms`, `created_at`, **When** `GET /api/v1/scrapers/health` được gọi, **Then** query `WHERE created_at >= now() - interval '24 hours'` + `GROUP BY capability` trả `{channel, last_status, last_error_cod
+
+Acceptance criteria (v6):
+- Given: `runs` table (`app/models/scraper.py:104`) có `capability`, `status`, `error`, `duration_ms`, `created_at`, When: `GET /api/v1/scrapers/health` được gọi, Then: query `WHERE created_at >= now() - interval '24 hours'` + `GROUP BY capability` trả `{channel, last_status, last_error_code, last_seen_at, success_rate_24h}`.
+- And: `success_rate_24h = attempts ? hits/attempts : null` — channel idle >24h không trả 0% giả; `last_seen_at` lấy run mới nhất all-time.
+- And: endpoint chỉ đọc DB — không scrape, không ping channel.
+- And: channel chưa từng chạy → `last_status: 'unknown'`, không error.
+- And: authz: require workspace-scoped session hoặc PAT — filter `runs` theo `workspace_id` của caller, không leak cross-workspace.
+- And: response < 200ms trên 10k runs (index `ix_runs_workspace_created` sẵn — verify query plan).
+'''
+verify = "query `WHERE created_at >= now() - interval '24 hours'` + `GROUP BY capability` trả `{channel, last_status, last_error_code, last_seen_at, success_rate_24h}`"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "42-3-get-api-v1-scrapers-health-aggregated-channel-stat"
+
+[[entry]]
+id = 4
+type = "story"
+title = "`nowing_mcp` lead tools — `leads.ingest`, `tables.create`, `leads.list`, `credits.balance`"
+description = '''
+- **Given** `leads.ingest` wraps `LeadBatchService.ingest_batch` (same AD-1 funnel, same validation), **When** agent call với leads payload, **Then** kết quả giống hệt REST ingest — kể cả dedupe, error shape, và actor attribution theo AD-4 (MCP auth principal map được về user/workspace và ghi vào le
+
+Acceptance criteria (v6):
+- Given: `leads.ingest` wraps `LeadBatchService.ingest_batch` (same AD-1 funnel, same validation), When: agent call với leads payload, Then: kết quả giống hệt REST ingest — kể cả dedupe, error shape, và actor attribution theo AD-4 (MCP auth principal map được về user/workspace và ghi vào ledger).
+- And: `tables.create` → `WorkspaceTable` service; `leads.list` → query workspace leads với `limit = max(1, min(limit or 50, 200))` và `offset >= 0` (clamp chống unbounded query); `credits.balance` → chỉ trả balance của workspace caller được scope, workspace không wallet → `{status:'failed', reason:'no_wallet'}`.
+- And: mỗi tool ≤ 40 dòng wrapper + registration trong MCP server tool list.
+- And: auth: reuse MCP server's existing auth mechanism (không re-invent).
+'''
+verify = "kết quả giống hệt REST ingest — kể cả dedupe, error shape, và actor attribution theo AD-4 (MCP auth principal map được về user/workspace và ghi vào ledger)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "42-4-nowing-mcp-lead-tools-leads-ingest-tables-create-l"
+
+[[entry]]
+id = 5
+type = "story"
+title = "HITL approve/reject → Gemini functionResponse mismatch fix"
+description = '''
+- **Given** checkpoint-state fixture (~52 messages, bắt được từ thread 2 production repro), **When** fixture replay qua HITL approve path, **Then** test log chứng minh root cause TRƯỚC khi fix (AD-6 — repro trước, fix sau).
+
+Acceptance criteria (v6):
+- Given: checkpoint-state fixture (~52 messages, bắt được từ thread 2 production repro), When: fixture replay qua HITL approve path, Then: test log chứng minh root cause TRƯỚC khi fix (AD-6 — repro trước, fix sau).
+- And: sau approve: checkpoint history không chứa duplicate `functionResponse` cho cùng pending `functionCall`; sau reject: pending call bị drop + emit `cancelled` `functionResponse` — cả hai path đều match count.
+- And: regression test: approve → turn complete; reject → turn complete; không `chat_stream_error` trong log.
+'''
+verify = "test log chứng minh root cause TRƯỚC khi fix (AD-6 — repro trước, fix sau)"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "42-5-hitl-approve-reject-gemini-functionresponse-mismat"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Step-cap graceful degradation — partial synthesis thay vì `text=0`"
+description = '''
+- **Given** agent đạt run limit (`ModelCallLimitMiddleware run_limit=80`, `app/agents/chat/multi_agent_chat/shared/middleware/resilience/model_call_limit.py:19`), **When** finalize chạy, **Then** force-synthesize: summarize tool results đã có, emit `partial: true` trong `status_marker` của finalize 
+
+Acceptance criteria (v6):
+- Given: agent đạt run limit (`ModelCallLimitMiddleware run_limit=80`, `app/agents/chat/multi_agent_chat/shared/middleware/resilience/model_call_limit.py:19`), When: finalize chạy, Then: force-synthesize: summarize tool results đã có, emit `partial: true` trong `status_marker` của finalize payload, text nêu rõ "đã xử lý N tool calls, chưa hoàn tất".
+- And: force-synthesize lỗi/timeout → fallback notice-only partial (danh sách tool calls đã chạy) — không crash, user vẫn thấy output.
+- And: cap hit với 0 tool result → text "no tool calls completed" + `partial: true` — không summarize empty set.
+- And: `status_marker` được enumerate (allowed values + `partial` flag documented); consumer cũ phải ignore-unknown — verify FE/parser không vỡ.
+- And: e2e: một turn cố ý vượt cap → UI hiển thị partial answer, không blank.
+'''
+verify = "force-synthesize: summarize tool results đã có, emit `partial: true` trong `status_marker` của finalize payload, text nêu rõ \"đã xử lý N tool calls, chưa hoàn tất\""
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "42-6-step-cap-graceful-degradation-partial-synthesis-th"
+
+[[entry]]
+id = 7
+type = "story"
+title = "IA fix — real `/dashboard/{id}/leads` route + service-level auto-table + empty state"
+description = '''
+- **Given** `LeadBatchService.ingest_batch` (owner được chỉ định — AD-1b exception) khi `table_id` absent, **When** ingest chạy, **Then** get-or-create default `WorkspaceTable` keyed `client_id` với `UNIQUE(workspace_id, key)` + `ON CONFLICT DO NOTHING` rồi re-select — race-safe, 2 ingest đồng thời 
+
+Acceptance criteria (v6):
+- Given: `LeadBatchService.ingest_batch` (owner được chỉ định — AD-1b exception) khi `table_id` absent, When: ingest chạy, Then: get-or-create default `WorkspaceTable` keyed `client_id` với `UNIQUE(workspace_id, key)` + `ON CONFLICT DO NOTHING` rồi re-select — race-safe, 2 ingest đồng thời không tạo 2 tables.
+- And: `table_id` có nhưng table đã bị xóa → recreate default + relink lead — orphan dangling cũng được cứu.
+- And: FE route `/dashboard/{id}/leads` mount leads canvas (hiện chỉ có `new-chat?mode=leads`) + nav link.
+- And: empty state hiển thị CTA "Chưa có lead — săn qua chat" với link.
+- And: 109-lead orphan scenario không tái phát: lead từ REST/MCP/chat-tool đều có table; existing orphans được backfill một lần.
+'''
+verify = "get-or-create default `WorkspaceTable` keyed `client_id` với `UNIQUE(workspace_id, key)` + `ON CONFLICT DO NOTHING` rồi re-select — race-safe, 2 ingest đồng thời không tạo 2 tables"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "42-7-ia-fix-real-dashboard-id-leads-route-service-level"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Forward `context.workspaceId` qua medirus_gateway + dev quota flag"
+description = '''
+- **Given** `workspace_id` đi vào `create_medirus_meta_tools(deps)` qua tool-wiring layer, **When** trace xuống `_execute_medirus_tool`, **Then** mọi MCP call gửi `{context: {workspaceId: <id>}}` — nếu deps thiếu, fix ở tool-wiring (registry) chứ không patch trong call.
+
+Acceptance criteria (v6):
+- Given: `workspace_id` đi vào `create_medirus_meta_tools(deps)` qua tool-wiring layer, When: trace xuống `_execute_medirus_tool`, Then: mọi MCP call gửi `{context: {workspaceId: <id>}}` — nếu deps thiếu, fix ở tool-wiring (registry) chứ không patch trong call.
+- And: `NOWING_DEV_BYPASS_QUOTA=1` chỉ honor khi `settings.is_self_hosted == true` **VÀ** không phải production profile — prod self-hosted vẫn bị chặn (`TokenQuotaService.credit_get_usage`); `DEBUG=true` KHÔNG tự động bypass.
+- And: dev flag log warning khi active.
+- And: `medirus-mcp.log` không còn `MissingWorkspaceId` warnings sau fix.
+'''
+verify = "mọi MCP call gửi `{context: {workspaceId: <id>}}` — nếu deps thiếu, fix ở tool-wiring (registry) chứ không patch trong call"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "42-8-forward-context-workspaceid-qua-medirus-gateway-de"
+

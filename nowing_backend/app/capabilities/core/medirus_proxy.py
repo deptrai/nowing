@@ -72,8 +72,30 @@ def make_medirus_executor(
 
         client = await get_shared_client()
 
+        async def _call() -> dict[str, Any]:
+            return await client.call_tool("medirus_scrape", payload)
+
         try:
-            result = await client.call_tool("medirus_scrape", payload)
+            try:
+                result = await _call()
+            except RuntimeError as exc:
+                # Self-heal: a concurrently-tainted shared client raises
+                # "session is closed or tainted" before any real call. The
+                # pool evicts it, so re-fetching gives a fresh session — retry
+                # once instead of degrading the whole adapter call to local.
+                if "closed or tainted" not in str(exc):
+                    raise
+                logger.warning(
+                    "Medirus session tainted for %s.%s — reconnecting once",
+                    platform,
+                    action,
+                )
+                client2 = await get_shared_client()
+
+                async def _call2() -> dict[str, Any]:
+                    return await client2.call_tool("medirus_scrape", payload)
+
+                result = await _call2()
         except MedirusMcpError as exc:
             logger.warning(
                 "Medirus error for %s.%s: code=%s message=%s",

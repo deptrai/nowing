@@ -31,6 +31,7 @@ export const getConnectorTypeDisplay = (type: string): string => {
 		CIRCLEBACK_CONNECTOR: "Circleback",
 		OBSIDIAN_CONNECTOR: "Obsidian",
 		DROPBOX_CONNECTOR: "Dropbox",
+		RSS_FEED: "RSS",
 		MCP_CONNECTOR: "MCP Server",
 		MEDIRUS_MCP_CONNECTOR: "Medirus Social",
 		EXA_MCP_CONNECTOR: "Exa",

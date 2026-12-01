@@ -21,6 +21,8 @@ const FORM_ID_MAP: Record<string, string> = {
 	CIRCLEBACK_CONNECTOR: "circleback-connect-form",
 	MCP_CONNECTOR: "mcp-connect-form",
 	OBSIDIAN_CONNECTOR: "obsidian-connect-form",
+	RSS_FEED: "rss-feed-connect-form",
+	SEARXNG_API: "searxng-connect-form",
 };
 
 interface ConnectorConnectViewProps {

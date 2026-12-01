@@ -179,12 +179,12 @@ export default function ManualCreditModal({ isOpen, onClose, onSuccess }: Manual
 								}))
 							}
 						/>
-						<p className="mt-1 text-sm text-slate-500">Preview: ${usdValue} USD</p>
+						<p className="mt-1 text-sm text-slate-500">{t("preview_usd", { usd: usdValue })}</p>
 					</div>
 
 					<div>
 						<label htmlFor="manual-credit-reason" className="mb-1 block text-sm font-medium">
-							Reason
+							{t("reason")}
 						</label>
 						<textarea
 							id="manual-credit-reason"
@@ -219,7 +219,7 @@ export default function ManualCreditModal({ isOpen, onClose, onSuccess }: Manual
 							onClick={onClose}
 							className="rounded border px-4 py-2 text-sm hover:bg-slate-50"
 						>
-							Cancel
+							{t("cancel")}
 						</button>
 						<button
 							type="submit"

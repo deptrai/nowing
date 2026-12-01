@@ -34,6 +34,7 @@ const formatRewardUsd = (micros: number) => {
 
 export function EarnCreditsContent() {
 	const t = useTranslations("layout");
+	const tSettings = useTranslations("settings");
 	const params = useParams();
 	const queryClient = useQueryClient();
 	const workspaceId = getWorkspaceIdParam(params) ?? "";
@@ -66,7 +67,7 @@ export function EarnCreditsContent() {
 			}
 		},
 		onError: () => {
-			toast.error(t("task_complete_failed"));
+			toast.error(tSettings("task_complete_failed"));
 		},
 	});
 

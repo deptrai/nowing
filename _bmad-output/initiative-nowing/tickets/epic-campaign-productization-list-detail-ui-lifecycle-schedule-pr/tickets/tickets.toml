@@ -1,0 +1,90 @@
+# Epic 45 — Campaign Productization — list/detail UI + lifecycle + schedule (Productized, FE-led) [skeleton — tech review 4-lens applied 2026-11-18]
+
+[[entry]]
+id = 1
+type = "story"
+title = "Wire-contract reconcile + Campaign list page"
+description = '''
+- **Given** `campaign.types.ts` + `leads-api.service.ts`, **When** reconcile, **Then**: `campaignStatusSchema` += `'archived'`; `campaignSchema` += `direction`, `source`, `next_run_at`, `schedule_frequency?`, `schedule_cron?`, `max_runs?`, `skipped_by_quota?`, `last_run_at?`, `supply_criteria?`; thê
+
+Acceptance criteria (v6):
+- Given: `campaign.types.ts` + `leads-api.service.ts`, When: reconcile, Then: `campaignStatusSchema` += `'archived'`; `campaignSchema` += `direction`, `source`, `next_run_at`, `schedule_frequency?`, `schedule_cron?`, `max_runs?`, `skipped_by_quota?`, `last_run_at?`, `supply_criteria?`; thêm `campaignRunSchema` (id/campaign_id/status/trigger bắt buộc, còn lại optional); `launchCampaign` return type → `CampaignRun`; `listCampaigns` gửi `page`/`page_size` + `include_implicit?`; `campaignUpdateInputSchema` thu về khớp PATCH backend (name/status/schedule_* sau 45.3 — giữ optional, service lọc field thừa).
+- And: backend: `campaign_to_response` += `direction`/`source`/`next_run_at`/`schedule_*`/`skipped_by_quota`/`supply_criteria` (từ `input_payload` nếu supply, fallback spec_snapshot); `_run_to_response` += `stats`/`cost_micros`/`error`.
+- Given: trang `leads/campaigns/page.tsx` (mới), When: load, Then: bảng paged `page`/`page_size`: name, status badge (đủ 7 value), direction label, collected_leads_count, last_run_at, created_at; empty state CTA "Tạo chiến dịch"; row → detail. Toggle "Hiện auto-runs" → `include_implicit=true`.
+- And: nav entry "Chiến dịch" trong leads section + active-highlight đúng path `/leads/campaigns` (kể cả `/new`, `/[id]`).
+- And: save-flow regression: `handleSaveCampaign` create→launch dùng `CampaignRun` return; launch fail → campaign đã tạo vẫn giữ + toast phân biệt "tạo OK, launch lỗi" (hiện toast mơ hồ).
+- And: i18n: key mới đồng bộ en+vi (parity test pass).
+- **Implementation notes:** Ước: vừa.
+'''
+verify = "`campaignStatusSchema` += `'archived'`; `campaignSchema` += `direction`, `source`, `next_run_at`, `schedule_frequency?`, `schedule_cron?`, `max_runs?`, `skipped_by_quota?`, `last_run_at?`, `supply_criteria?`; thêm `campaignRunSchema` (id/campaign_id/status/trigger bắt buộc, còn lại optional); `launc"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "45-1-wire-contract-reconcile-campaign-list-page"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Campaign detail + run history page (incl. campaign→leads surface)"
+description = '''
+- **Given** `leads/campaigns/[campaign_id]/page.tsx` (mới), **When** load, **Then** header: name (inline rename qua PATCH), status badge, direction, source label, next_run_at khi scheduled, skipped_by_quota>0 badge; section config readonly: demand → icp_config/source_budget_config; supply → supply_c
+
+Acceptance criteria (v6):
+- Given: `leads/campaigns/[campaign_id]/page.tsx` (mới), When: load, Then: header: name (inline rename qua PATCH), status badge, direction, source label, next_run_at khi scheduled, skipped_by_quota>0 badge; section config readonly: demand → icp_config/source_budget_config; supply → supply_criteria render đúng.
+- And: run history table paged (mới nhất trước): status, trigger (manual/scheduled/api), started/finished/duration, stats (total_deduplicated + supply counters), cost_micros (label "usage" — không bill), error khi failed.
+- And: **NEW** `GET /campaigns/{id}/leads` backend endpoint (paged join `campaign_leads` → leads, trả lead fields cơ bản + `role` + `created_at`) + UI section/tab "Leads" danh sách paged; row lead → lead detail nếu có route sẵn, không thì render readonly. (Junction `campaign_leads` hiện zero reader — đây là consumer đầu tiên.)
+- And: 404/403 state rõ ràng.
+- **Implementation notes:** Ước: vừa→lớn (1 endpoint backend mới).
+'''
+verify = "header: name (inline rename qua PATCH), status badge, direction, source label, next_run_at khi scheduled, skipped_by_quota>0 badge; section config readonly: demand → icp_config/source_budget_config; supply → supply_criteria render đúng"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "45-2-campaign-detail-run-history-page-incl-campaign-lea"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Lifecycle actions + schedule editor (backend PATCH mở rộng)"
+description = '''
+- **Given** backend, **When** vá, **Then**: `CampaignUpdateRequest` += `schedule_frequency ∈ {hourly,daily,weekly,monthly}|null`, `schedule_cron`, `max_runs`; recompute `next_run_at` khi đổi status HOẶC schedule fields; `status='scheduled'` không schedule → 422; cron invalid → 422; `archived`→khác →
+
+Acceptance criteria (v6):
+- Given: backend, When: vá, Then: `CampaignUpdateRequest` += `schedule_frequency ∈ {hourly,daily,weekly,monthly}|null`, `schedule_cron`, `max_runs`; recompute `next_run_at` khi đổi status HOẶC schedule fields; `status='scheduled'` không schedule → 422; cron invalid → 422; `archived`→khác → **422** (guard mới); POST create map `launch_config.schedule_type='recurring'` → `schedule_cron`/`frequency` + `max_runs` nếu có.
+- And: UI detail page: actions theo status — draft/scheduled → Launch + Schedule; running → Pause; paused → **Resume (PATCH 'scheduled', disable khi không có schedule + tooltip gợi Launch)** + Archive; completed/failed → Re-run (launch) + Archive. Confirm modal launch/archive; `isSubmitting`+Loader2 convention (`LaunchScheduleStep.tsx:255`).
+- And: schedule editor (drawer/modal): frequency hoặc cron (client-validate cơ bản + 422 server), max_runs optional, `next_run_at` preview.
+- And: quota UX: 429 → toast hiển thị `detail` từ server; backend += `quota_reason` (`runs_per_day`|`workspace_leads_per_day`) trong error payload nếu dễ (nice-to-have).
+- And: archived UI: badge + filter; action buttons disable.
+- **Implementation notes:** Ước: vừa→lớn (cross-stack).
+'''
+verify = "`CampaignUpdateRequest` += `schedule_frequency ∈ {hourly,daily,weekly,monthly}|null`, `schedule_cron`, `max_runs`; recompute `next_run_at` khi đổi status HOẶC schedule fields; `status='scheduled'` không schedule → 422; cron invalid → 422; `archived`→khác → **422** (guard mới); POST create map `launc"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "45-3-lifecycle-actions-schedule-editor-backend-patch-mo"
+
+[[entry]]
+id = 4
+type = "story"
+title = "E2E browser + ops verify (save/launch/list/schedule flow)"
+description = '''
+- **Given** dev stack (backend **:8000** convention `playwright.config.ts:38`, FE), **When** e2e Playwright (storageState + token helper có sẵn), **Then** pass: tạo campaign demand → save → list → detail + run history → leads section → pause → resume(scheduled) → set daily schedule → next_run_at hiể
+
+Acceptance criteria (v6):
+- Given: dev stack (backend **:8000** convention `playwright.config.ts:38`, FE), When: e2e Playwright (storageState + token helper có sẵn), Then: pass: tạo campaign demand → save → list → detail + run history → leads section → pause → resume(scheduled) → set daily schedule → next_run_at hiển thị → archive → list filter.
+- And: supply e2e: builder supply → save → detail render supply_criteria → launch → run stats có supply counters.
+- And: `include_implicit` e2e: `/execute` ngoài UI → implicit ẩn default, hiện khi toggle.
+- And: **AI-44.2 carry-in**: celery worker consume `nowing.campaigns` + beat `check-campaign-schedules` tick thật trên dev (schedule 1 campaign daily → quan sát run 'scheduled' tự tạo hoặc log tick; nếu worker/beat không chạy được dev thì ghi blocker + verify bằng invoke task trực tiếp).
+- And: regression: double-click save không double-create.
+- **Implementation notes:** Ước: vừa. Evidence → test-summary.
+'''
+verify = "pass: tạo campaign demand → save → list → detail + run history → leads section → pause → resume(scheduled) → set daily schedule → next_run_at hiển thị → archive → list filter"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "45-4-e2e-browser-ops-verify-save-launch-list-schedule-f"
+

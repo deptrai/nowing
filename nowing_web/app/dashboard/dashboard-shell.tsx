@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { USER_QUERY_KEY } from "@/atoms/user/user-query.atoms";
+import { ImpersonationBanner } from "@/components/admin/ImpersonationBanner";
 import { BroadcastBanner } from "@/components/broadcasts/BroadcastBanner";
 import { useGlobalLoadingEffect } from "@/hooks/use-global-loading";
 import { useSession } from "@/hooks/use-session";
@@ -35,6 +36,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
 	return (
 		<div className="h-full flex flex-col ">
+			{/* Impersonation banner must be reachable outside /admin so an admin
+			    impersonating a non-superuser can always exit. */}
+			{session.status === "authenticated" && session.isImpersonation && <ImpersonationBanner />}
 			<BroadcastBanner />
 			<div className="flex-1 min-h-0">{children}</div>
 		</div>

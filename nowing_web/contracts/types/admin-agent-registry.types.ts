@@ -22,7 +22,7 @@ export const adminAgentConfigCreateRequest = z.object({
 	client_id: z.string().min(1),
 	name: z.string().min(1).max(256),
 	display_name: z.string().min(1).max(256),
-	slug: z.string().min(1).max(64),
+	slug: z.string().max(64),
 	system_instructions: z.string().max(100000).nullable().optional(),
 	enabled_tools: z.array(z.string()).default([]),
 	disabled_tools: z.array(z.string()).default([]),
@@ -34,7 +34,7 @@ export const adminAgentConfigCreateRequest = z.object({
 export const adminAgentConfigUpdateRequest = z.object({
 	name: z.string().min(1).max(256).optional(),
 	display_name: z.string().min(1).max(256).optional(),
-	slug: z.string().min(1).max(64).optional(),
+	slug: z.string().max(64).optional(),
 	system_instructions: z.string().max(100000).nullable().optional(),
 	enabled_tools: z.array(z.string()).optional(),
 	disabled_tools: z.array(z.string()).optional(),

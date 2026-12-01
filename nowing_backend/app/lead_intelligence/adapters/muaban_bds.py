@@ -14,6 +14,7 @@ from app.lead_intelligence.adapters._query_parser import (
 from app.lead_intelligence.adapters.base import (
     ContactCandidate,
     LeadSourceAdapter,
+    coerce_medirus_unified,
     LeadSourceCategory,
     NormalizedLead,
     RawLeadRecord,
@@ -95,7 +96,9 @@ class MuabanBdsLeadAdapter(LeadSourceAdapter):
                         source_name=self.source_name,
                         source_id=str(
                             item.get("listing_id")
+                            or item.get("externalId")
                             or item.get("detail_url")
+                            or item.get("postUrl")
                             or f"muaban_bds_{idx}"
                         ),
                         data=item,
@@ -115,7 +118,7 @@ class MuabanBdsLeadAdapter(LeadSourceAdapter):
 
     def normalize_lead(self, raw_record: RawLeadRecord) -> NormalizedLead:
         """Standardize Muaban BĐS item to NormalizedLead."""
-        data = raw_record.data
+        data = coerce_medirus_unified(raw_record.data)
         candidates = self.extract_contact_candidates(raw_record)
         primary_phone = candidates[0].value if candidates else None
 
@@ -133,6 +136,7 @@ class MuabanBdsLeadAdapter(LeadSourceAdapter):
             price=price_val,
             city=data.get("city") or data.get("location"),
             address=data.get("location") or data.get("address"),
+            source_url=data.get("source_url"),
             confidence_score=80.0 if primary_phone else 60.0,
             sources=[self.source_name],
             contact_candidates=candidates,
@@ -143,7 +147,7 @@ class MuabanBdsLeadAdapter(LeadSourceAdapter):
         self, raw_record: RawLeadRecord
     ) -> list[ContactCandidate]:
         """Extract phone contact candidates from Muaban BĐS record."""
-        data = raw_record.data
+        data = coerce_medirus_unified(raw_record.data)
         candidates: list[ContactCandidate] = []
         seen_phones: set[str] = set()
 

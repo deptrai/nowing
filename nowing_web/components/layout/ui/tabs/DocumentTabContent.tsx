@@ -188,9 +188,9 @@ export function DocumentTabContent({ entityId, workspaceId }: DocumentTabContent
 			setEditedMarkdown(null);
 			const savedSizeBytes = getUtf8ByteSize(markdownRef.current);
 			if (savedSizeBytes > plateMaxBytes) {
-				toast.success("Document saved. It will reopen in raw markdown mode.");
+				toast.success(t("document_saved_raw"));
 			} else {
-				toast.success("Document saved! Reindexing in background...");
+				toast.success(t("document_saved_reindexing"));
 			}
 		} catch (err) {
 			console.error("Error saving document:", err);

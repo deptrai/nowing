@@ -1,0 +1,1640 @@
+diff --git a/nowing_backend/app/db.py b/nowing_backend/app/db.py
+index 4954c5f85..59241dade 100644
+--- a/nowing_backend/app/db.py
++++ b/nowing_backend/app/db.py
+@@ -1837,6 +1837,36 @@ class Workspace(BaseModel, TimestampMixin):
+         order_by="WorkspaceInvite.id",
+         cascade="all, delete-orphan",
+     )
++    mcp_tool_settings = relationship(
++        "WorkspaceMcpToolSetting",
++        back_populates="workspace",
++        order_by="WorkspaceMcpToolSetting.tool_name",
++        cascade="all, delete-orphan",
++    )
++
++
++class WorkspaceMcpToolSetting(BaseModel, TimestampMixin):
++    __tablename__ = "workspace_mcp_tool_settings"
++    __table_args__ = (
++        UniqueConstraint(
++            "workspace_id",
++            "tool_name",
++            name="uq_workspace_mcp_tool",
++        ),
++    )
++
++    workspace_id = Column(
++        Integer,
++        ForeignKey("workspaces.id", ondelete="CASCADE"),
++        nullable=False,
++        index=True,
++    )
++    tool_name = Column(String(120), nullable=False, index=True)
++    enabled = Column(
++        Boolean, nullable=False, default=True, server_default="true"
++    )
++
++    workspace = relationship("Workspace", back_populates="mcp_tool_settings")
+ 
+ 
+ class SearchSourceConnector(BaseModel, TimestampMixin):
+diff --git a/nowing_backend/app/routes/workspaces_routes.py b/nowing_backend/app/routes/workspaces_routes.py
+index 9dd3f196c..d12835c78 100644
+--- a/nowing_backend/app/routes/workspaces_routes.py
++++ b/nowing_backend/app/routes/workspaces_routes.py
+@@ -9,15 +9,23 @@ from app.auth.context import AuthContext
+ from app.db import (
+     Permission,
+     Workspace,
++    WorkspaceMcpToolSetting,
+     WorkspaceMembership,
+     WorkspaceRole,
+     get_async_session,
+     get_default_roles_config,
+ )
++from app.mcp_tools import (
++    MCP_TOOL_CATALOG,
++    MCP_TOOL_NAMES,
++    MCP_TOOL_SYSTEM_TOOLS,
++)
+ from app.routes.model_connections_routes import compute_llm_setup_status
+ from app.schemas import (
+     WorkspaceApiAccessUpdate,
+     WorkspaceCreate,
++    WorkspaceMcpToolRead,
++    WorkspaceMcpToolUpdate,
+     WorkspaceRead,
+     WorkspaceUpdate,
+     WorkspaceWithStats,
+@@ -420,3 +428,128 @@ async def list_workspace_snapshots(
+         auth=auth,
+     )
+     return PublicChatSnapshotsBySpaceResponse(snapshots=snapshots)
++
++
++@router.get(
++    "/workspaces/{workspace_id}/mcp-tools",
++    response_model=list[WorkspaceMcpToolRead],
++)
++async def list_workspace_mcp_tools(
++    workspace_id: int,
++    session: AsyncSession = Depends(get_async_session),
++    auth: AuthContext = Depends(get_auth_context),
++):
++    """
++    List all built-in MCP tools for a workspace with their enabled state.
++
++    Requires SETTINGS_VIEW permission.
++    """
++    try:
++        await check_permission(
++            session,
++            auth,
++            workspace_id,
++            Permission.SETTINGS_VIEW.value,
++            "You don't have permission to view this workspace's settings",
++        )
++
++        result = await session.execute(
++            select(WorkspaceMcpToolSetting).filter(
++                WorkspaceMcpToolSetting.workspace_id == workspace_id
++            )
++        )
++        stored_settings = {
++            setting.tool_name: setting.enabled for setting in result.scalars().all()
++        }
++
++        return [
++            WorkspaceMcpToolRead(
++                name=tool["name"],
++                enabled=stored_settings.get(tool["name"], True),
++                is_system=tool["name"] in MCP_TOOL_SYSTEM_TOOLS,
++                group=tool["group"],
++            )
++            for tool in MCP_TOOL_CATALOG
++        ]
++    except HTTPException:
++        raise
++    except Exception as e:
++        raise HTTPException(
++            status_code=500,
++            detail=f"Failed to list MCP tools: {e!s}",
++        ) from e
++
++
++@router.put(
++    "/workspaces/{workspace_id}/mcp-tools/{tool_name}",
++    response_model=WorkspaceMcpToolRead,
++)
++async def update_workspace_mcp_tool(
++    workspace_id: int,
++    tool_name: str,
++    body: WorkspaceMcpToolUpdate,
++    session: AsyncSession = Depends(get_async_session),
++    auth: AuthContext = Depends(get_auth_context),
++):
++    """
++    Enable or disable a built-in MCP tool for a workspace.
++
++    Requires SETTINGS_UPDATE permission.
++    """
++    try:
++        if tool_name not in MCP_TOOL_NAMES:
++            raise HTTPException(
++                status_code=400,
++                detail=f"Unknown tool: {tool_name}",
++            )
++        if tool_name in MCP_TOOL_SYSTEM_TOOLS:
++            raise HTTPException(
++                status_code=400,
++                detail=f"System tool '{tool_name}' cannot be disabled",
++            )
++
++        await check_permission(
++            session,
++            auth,
++            workspace_id,
++            Permission.SETTINGS_UPDATE.value,
++            "You don't have permission to update this workspace's settings",
++        )
++
++        result = await session.execute(
++            select(WorkspaceMcpToolSetting).filter(
++                WorkspaceMcpToolSetting.workspace_id == workspace_id,
++                WorkspaceMcpToolSetting.tool_name == tool_name,
++            )
++        )
++        setting = result.scalars().first()
++        if setting is None:
++            setting = WorkspaceMcpToolSetting(
++                workspace_id=workspace_id,
++                tool_name=tool_name,
++                enabled=body.enabled,
++            )
++            session.add(setting)
++        else:
++            setting.enabled = body.enabled
++
++        await session.commit()
++        await session.refresh(setting)
++
++        tool_group = next(
++            tool["group"] for tool in MCP_TOOL_CATALOG if tool["name"] == tool_name
++        )
++        return WorkspaceMcpToolRead(
++            name=tool_name,
++            enabled=setting.enabled,
++            is_system=False,
++            group=tool_group,
++        )
++    except HTTPException:
++        raise
++    except Exception as e:
++        await session.rollback()
++        raise HTTPException(
++            status_code=500,
++            detail=f"Failed to update MCP tool: {e!s}",
++        ) from e
+diff --git a/nowing_backend/app/schemas/__init__.py b/nowing_backend/app/schemas/__init__.py
+index 482c895a3..55adb2062 100644
+--- a/nowing_backend/app/schemas/__init__.py
++++ b/nowing_backend/app/schemas/__init__.py
+@@ -125,6 +125,9 @@ from .workspace import (
+     WorkspaceApiAccessUpdate,
+     WorkspaceBase,
+     WorkspaceCreate,
++    WorkspaceMcpToolRead,
++    WorkspaceMcpToolsListResponse,
++    WorkspaceMcpToolUpdate,
+     WorkspaceRead,
+     WorkspaceUpdate,
+     WorkspaceWithStats,
+@@ -264,6 +267,9 @@ __all__ = [
+     # Workspace schemas
+     "WorkspaceBase",
+     "WorkspaceCreate",
++    "WorkspaceMcpToolRead",
++    "WorkspaceMcpToolUpdate",
++    "WorkspaceMcpToolsListResponse",
+     "WorkspaceRead",
+     "WorkspaceUpdate",
+     "WorkspaceWithStats",
+diff --git a/nowing_backend/app/schemas/workspace.py b/nowing_backend/app/schemas/workspace.py
+index b804e6d5b..4e2366db1 100644
+--- a/nowing_backend/app/schemas/workspace.py
++++ b/nowing_backend/app/schemas/workspace.py
+@@ -1,7 +1,7 @@
+ import uuid
+ from datetime import datetime
+ 
+-from pydantic import BaseModel, ConfigDict
++from pydantic import BaseModel, ConfigDict, StrictBool
+ 
+ from .base import IDModel, TimestampModel
+ from .model_connections import LlmSetupStatusRead
+@@ -48,3 +48,20 @@ class WorkspaceWithStats(WorkspaceRead):
+ 
+     member_count: int = 1
+     is_owner: bool = False
++
++
++class WorkspaceMcpToolRead(BaseModel):
++    name: str
++    enabled: bool
++    is_system: bool
++    group: str
++
++    model_config = ConfigDict(from_attributes=True)
++
++
++class WorkspaceMcpToolsListResponse(BaseModel):
++    tools: list[WorkspaceMcpToolRead]
++
++
++class WorkspaceMcpToolUpdate(BaseModel):
++    enabled: StrictBool
+diff --git a/nowing_mcp/mcp_server/core/workspace_context.py b/nowing_mcp/mcp_server/core/workspace_context.py
+index 98bf97e07..1143f5e9b 100644
+--- a/nowing_mcp/mcp_server/core/workspace_context.py
++++ b/nowing_mcp/mcp_server/core/workspace_context.py
+@@ -61,6 +61,10 @@ class WorkspaceContext:
+     def active(self) -> Workspace | None:
+         return self._active_by_identity.get(current_identity())
+ 
++    @property
++    def client(self) -> NowingClient:
++        return self._client
++
+     def remember(self, workspace: Workspace) -> Workspace:
+         """Make ``workspace`` the default for the current caller's later calls."""
+         identity = current_identity()
+diff --git a/nowing_mcp/mcp_server/selfcheck.py b/nowing_mcp/mcp_server/selfcheck.py
+index 108006159..09d428707 100644
+--- a/nowing_mcp/mcp_server/selfcheck.py
++++ b/nowing_mcp/mcp_server/selfcheck.py
+@@ -34,6 +34,7 @@ EXPECTED_TOOLS = {
+     "nowing_instagram_details",
+     "nowing_list_scraper_runs",
+     "nowing_get_scraper_run",
++    "nowing_chainlens_research",
+     # knowledge-base management
+     "nowing_search_knowledge_base",
+     "nowing_list_documents",
+diff --git a/nowing_mcp/mcp_server/server.py b/nowing_mcp/mcp_server/server.py
+index f8e580520..3f4f46479 100644
+--- a/nowing_mcp/mcp_server/server.py
++++ b/nowing_mcp/mcp_server/server.py
+@@ -6,15 +6,85 @@ feature register its tools on the server.
+ 
+ from __future__ import annotations
+ 
++from typing import Any, Sequence
++
+ from mcp.server.fastmcp import FastMCP
++from mcp.server.fastmcp.exceptions import ToolError as FastMCPError
++from mcp.types import ContentBlock, Tool as MCPTool
+ 
+ from .config import Settings
+ from .core.client import NowingClient
++from .core.errors import ToolError as WorkspaceToolError
+ from .core.workspace_context import WorkspaceContext
+ from .features import knowledge_base, scrapers, workspaces
+ 
+ 
+-def build_server(settings: Settings) -> tuple[FastMCP, NowingClient]:
++class WorkspaceAwareFastMCP(FastMCP):
++    """FastMCP variant that filters the tool manifest per workspace."""
++
++    def __init__(self, *args, context: WorkspaceContext, **kwargs) -> None:
++        # `context` is a keyword-only argument for our subclass; FastMCP.__init__
++        # does not accept it, so it is not passed to super().__init__.
++        super().__init__(*args, **kwargs)
++        self._workspace_context = context
++
++    async def list_tools(self) -> list[MCPTool]:
++        # Get the base manifest first; this keeps the original MCPTool conversion.
++        all_tools = await super().list_tools()
++        # Outside a real request (selfcheck/offline) or before a workspace is chosen,
++        # return the full manifest so clients can still discover selector tools.
++        try:
++            request_context = self.get_context().request_context
++        except ValueError:
++            return all_tools
++        if request_context is None:
++            return all_tools
++        try:
++            workspace = await self._workspace_context.resolve(None)
++        except WorkspaceToolError:
++            return all_tools
++        try:
++            settings = await self._workspace_context.client.request(
++                "GET", f"/workspaces/{workspace.id}/mcp-tools"
++            )
++            enabled = {s["name"] for s in settings if s.get("enabled", True)}
++        except Exception:
++            # If backend is unreachable, fail-open for discovery only.
++            enabled = {t.name for t in all_tools}
++        system_tools = {"nowing_list_workspaces", "nowing_select_workspace"}
++        return [t for t in all_tools if t.name in enabled or t.name in system_tools]
++
++    async def call_tool(
++        self, name: str, arguments: dict[str, Any]
++    ) -> Sequence[ContentBlock] | dict[str, Any]:
++        # Workspace selector tools must always work.
++        system_tools = {"nowing_list_workspaces", "nowing_select_workspace"}
++        if name in system_tools:
++            return await super().call_tool(name, arguments)
++
++        # Fail-closed: any failure to verify state results in denial.
++        try:
++            workspace = await self._workspace_context.resolve(
++                arguments.get("workspace") if arguments else None
++            )
++            settings = await self._workspace_context.client.request(
++                "GET", f"/workspaces/{workspace.id}/mcp-tools"
++            )
++            enabled = {s["name"] for s in settings if s.get("enabled", True)}
++        except Exception as exc:
++            raise FastMCPError(
++                f"Could not verify tool '{name}' is enabled for the workspace: {exc}"
++            ) from exc
++
++        if name not in enabled:
++            raise FastMCPError(
++                f"Tool '{name}' is disabled for workspace '{workspace.name}'."
++            )
++
++        return await super().call_tool(name, arguments)
++
++
++def build_server(settings: Settings) -> tuple[WorkspaceAwareFastMCP, NowingClient]:
+     """Assemble a configured server and the client whose lifecycle it shares."""
+     client = NowingClient(
+         api_base=settings.api_base,
+@@ -23,7 +93,7 @@ def build_server(settings: Settings) -> tuple[FastMCP, NowingClient]:
+     )
+     context = WorkspaceContext(client, preferred_reference=settings.default_workspace)
+ 
+-    mcp = FastMCP(
++    mcp = WorkspaceAwareFastMCP(
+         "Nowing",
+         host=settings.host,
+         port=settings.port,
+@@ -39,11 +109,12 @@ def build_server(settings: Settings) -> tuple[FastMCP, NowingClient]:
+             "communities), YouTube (videos, transcripts, comments), Instagram "
+             "(posts, reels, profile details), TikTok (videos by hashtag, "
+             "search, or URL), Google Maps (places, reviews), Google Search "
+-            "results, or reading "
+-            "specific web pages. Scraper results are persisted as runs; if an "
+-            "inline result is truncated, fetch it in full with "
+-            "nowing_get_scraper_run."
++            "results, ChainLens Research (deep multi-source research with "
++            "cited sources), or reading specific web pages. Scraper results are "
++            "persisted as runs; if an inline result is truncated, fetch it in "
++            "full with nowing_get_scraper_run."
+         ),
++        context=context,
+     )
+     workspaces.register(mcp, context)
+     scrapers.register(mcp, client, context)
+diff --git a/nowing_web/atoms/workspaces/workspace-mutation.atoms.ts b/nowing_web/atoms/workspaces/workspace-mutation.atoms.ts
+index 8d517782c..49a471c60 100644
+--- a/nowing_web/atoms/workspaces/workspace-mutation.atoms.ts
++++ b/nowing_web/atoms/workspaces/workspace-mutation.atoms.ts
+@@ -4,6 +4,7 @@ import type {
+ 	CreateWorkspaceRequest,
+ 	DeleteWorkspaceRequest,
+ 	UpdateWorkspaceApiAccessRequest,
++	UpdateWorkspaceMcpToolRequest,
+ 	UpdateWorkspaceRequest,
+ } from "@/contracts/types/workspace.types";
+ import { workspacesApiService } from "@/lib/apis/workspaces-api.service";
+@@ -73,6 +74,25 @@ export const updateWorkspaceApiAccessMutationAtom = atomWithMutation((get) => {
+ 	};
+ });
+ 
++export const updateWorkspaceMcpToolMutationAtom = atomWithMutation((get) => {
++	const activeWorkspaceId = get(activeWorkspaceIdAtom);
++
++	return {
++		mutationKey: ["update-workspace-mcp-tool", activeWorkspaceId],
++		enabled: !!activeWorkspaceId,
++		mutationFn: async (request: UpdateWorkspaceMcpToolRequest) => {
++			return workspacesApiService.updateWorkspaceMcpTool(request);
++		},
++
++		onSuccess: (_, request: UpdateWorkspaceMcpToolRequest) => {
++			toast.success("Tool setting updated");
++			queryClient.invalidateQueries({
++				queryKey: cacheKeys.workspaces.mcpTools(request.id),
++			});
++		},
++	};
++});
++
+ export const deleteWorkspaceMutationAtom = atomWithMutation((get) => {
+ 	const activeWorkspaceId = get(activeWorkspaceIdAtom);
+ 
+diff --git a/nowing_web/components/settings/general-settings-manager.tsx b/nowing_web/components/settings/general-settings-manager.tsx
+index c8cd906c0..516693e99 100644
+--- a/nowing_web/components/settings/general-settings-manager.tsx
++++ b/nowing_web/components/settings/general-settings-manager.tsx
+@@ -3,9 +3,10 @@
+ import { useQuery } from "@tanstack/react-query";
+ import { useAtomValue } from "jotai";
+ import { useTranslations } from "next-intl";
+-import { useCallback, useEffect, useState } from "react";
++import { useCallback, useEffect, useMemo, useState } from "react";
+ import { toast } from "sonner";
+ import { updateWorkspaceMutationAtom } from "@/atoms/workspaces/workspace-mutation.atoms";
++import { workspacesAtom } from "@/atoms/workspaces/workspace-query.atoms";
+ import { Button } from "@/components/ui/button";
+ import { Input } from "@/components/ui/input";
+ import { Label } from "@/components/ui/label";
+@@ -16,6 +17,7 @@ import { buildBackendUrl } from "@/lib/env-config";
+ import { cacheKeys } from "@/lib/query-client/cache-keys";
+ import { Spinner } from "../ui/spinner";
+ import { WorkspaceApiAccessControl } from "./workspace-api-access-control";
++import { WorkspaceMcpToolsControl } from "./workspace-mcp-tools-control";
+ 
+ interface GeneralSettingsManagerProps {
+ 	workspaceId: number;
+@@ -36,6 +38,12 @@ export function GeneralSettingsManager({ workspaceId }: GeneralSettingsManagerPr
+ 	});
+ 
+ 	const { mutateAsync: updateWorkspace } = useAtomValue(updateWorkspaceMutationAtom);
++	const { data: workspacesData } = useAtomValue(workspacesAtom);
++
++	const isOwner = useMemo(
++		() => workspacesData?.some((w) => w.id === workspaceId && w.is_owner) ?? false,
++		[workspacesData, workspaceId]
++	);
+ 
+ 	const [name, setName] = useState("");
+ 	const [description, setDescription] = useState("");
+@@ -182,6 +190,12 @@ export function GeneralSettingsManager({ workspaceId }: GeneralSettingsManagerPr
+ 
+ 			<WorkspaceApiAccessControl workspaceId={workspaceId} className="border-t pt-6" />
+ 
++			<WorkspaceMcpToolsControl
++				workspaceId={workspaceId}
++				isOwner={isOwner}
++				className="border-t pt-6"
++			/>
++
+ 			<div className="border-t pt-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+ 				<div className="space-y-1">
+ 					<Label>Export knowledge base</Label>
+diff --git a/nowing_web/contracts/types/workspace.types.ts b/nowing_web/contracts/types/workspace.types.ts
+index a777f810a..1480b19d1 100644
+--- a/nowing_web/contracts/types/workspace.types.ts
++++ b/nowing_web/contracts/types/workspace.types.ts
+@@ -92,8 +92,29 @@ export const leaveWorkspaceResponse = z.object({
+ 	message: z.literal("Successfully left the workspace"),
+ });
+ 
++export const workspaceMcpTool = z.object({
++	name: z.string(),
++	enabled: z.boolean(),
++	is_system: z.boolean(),
++	group: z.string(),
++});
++
++export const getWorkspaceMcpToolsResponse = z.array(workspaceMcpTool);
++
++export const updateWorkspaceMcpToolRequest = z.object({
++	id: z.number(),
++	tool_name: z.string(),
++	enabled: z.boolean(),
++});
++
++export const updateWorkspaceMcpToolResponse = workspaceMcpTool;
++
+ // Inferred types
+ export type Workspace = z.infer<typeof workspace>;
++export type WorkspaceMcpTool = z.infer<typeof workspaceMcpTool>;
++export type GetWorkspaceMcpToolsResponse = z.infer<typeof getWorkspaceMcpToolsResponse>;
++export type UpdateWorkspaceMcpToolRequest = z.infer<typeof updateWorkspaceMcpToolRequest>;
++export type UpdateWorkspaceMcpToolResponse = z.infer<typeof updateWorkspaceMcpToolResponse>;
+ export type GetWorkspacesRequest = z.infer<typeof getWorkspacesRequest>;
+ export type GetWorkspacesResponse = z.infer<typeof getWorkspacesResponse>;
+ export type CreateWorkspaceRequest = z.infer<typeof createWorkspaceRequest>;
+diff --git a/nowing_web/lib/apis/workspaces-api.service.ts b/nowing_web/lib/apis/workspaces-api.service.ts
+index 8e1494e00..63dc73bdb 100644
+--- a/nowing_web/lib/apis/workspaces-api.service.ts
++++ b/nowing_web/lib/apis/workspaces-api.service.ts
+@@ -6,17 +6,22 @@ import {
+ 	type DeleteWorkspaceRequest,
+ 	deleteWorkspaceRequest,
+ 	deleteWorkspaceResponse,
++	type GetWorkspaceMcpToolsResponse,
+ 	type GetWorkspaceRequest,
+ 	type GetWorkspacesRequest,
++	getWorkspaceMcpToolsResponse,
+ 	getWorkspaceRequest,
+ 	getWorkspaceResponse,
+ 	getWorkspacesRequest,
+ 	getWorkspacesResponse,
+ 	leaveWorkspaceResponse,
+ 	type UpdateWorkspaceApiAccessRequest,
++	type UpdateWorkspaceMcpToolRequest,
+ 	type UpdateWorkspaceRequest,
+ 	updateWorkspaceApiAccessRequest,
+ 	updateWorkspaceApiAccessResponse,
++	updateWorkspaceMcpToolRequest,
++	updateWorkspaceMcpToolResponse,
+ 	updateWorkspaceRequest,
+ 	updateWorkspaceResponse,
+ } from "@/contracts/types/workspace.types";
+@@ -139,6 +144,31 @@ class WorkspacesApiService {
+ 		return baseApiService.delete(`/api/v1/workspaces/${request.id}`, deleteWorkspaceResponse);
+ 	};
+ 
++	getWorkspaceMcpTools = async (workspaceId: number): Promise<GetWorkspaceMcpToolsResponse> => {
++		return baseApiService.get(
++			`/api/v1/workspaces/${workspaceId}/mcp-tools`,
++			getWorkspaceMcpToolsResponse
++		);
++	};
++
++	updateWorkspaceMcpTool = async (request: UpdateWorkspaceMcpToolRequest) => {
++		const parsedRequest = updateWorkspaceMcpToolRequest.safeParse(request);
++
++		if (!parsedRequest.success) {
++			console.error("Invalid request:", parsedRequest.error);
++			const errorMessage = parsedRequest.error.issues.map((issue) => issue.message).join(", ");
++			throw new ValidationError(`Invalid request: ${errorMessage}`);
++		}
++
++		return baseApiService.put(
++			`/api/v1/workspaces/${request.id}/mcp-tools/${request.tool_name}`,
++			updateWorkspaceMcpToolResponse,
++			{
++				body: { enabled: parsedRequest.data.enabled },
++			}
++		);
++	};
++
+ 	/**
+ 	 * Trigger AI file sorting for all documents in a workspace
+ 	 */
+diff --git a/nowing_web/lib/query-client/cache-keys.ts b/nowing_web/lib/query-client/cache-keys.ts
+index 13c141f69..25ca9fb46 100644
+--- a/nowing_web/lib/query-client/cache-keys.ts
++++ b/nowing_web/lib/query-client/cache-keys.ts
+@@ -52,6 +52,7 @@ export const cacheKeys = {
+ 		withQueryParams: (queries: GetWorkspacesRequest["queryParams"]) =>
+ 			["workspaces", ...stableEntries(queries)] as const,
+ 		detail: (workspaceId: string) => ["workspaces", workspaceId] as const,
++		mcpTools: (workspaceId: number) => ["workspace-mcp-tools", workspaceId] as const,
+ 	},
+ 	user: {
+ 		current: () => ["user", "me"] as const,
+diff --git a/nowing_web/tests/helpers/api/auth.ts b/nowing_web/tests/helpers/api/auth.ts
+index b90f750d8..ef9859ded 100644
+--- a/nowing_web/tests/helpers/api/auth.ts
++++ b/nowing_web/tests/helpers/api/auth.ts
+@@ -11,6 +11,8 @@ import type { APIRequestContext } from "@playwright/test";
+ 
+ export const BACKEND_URL = process.env.NEXT_PUBLIC_FASTAPI_BACKEND_URL || "http://localhost:8000";
+ 
++const FRONTEND_ORIGIN = process.env.PLAYWRIGHT_BASE_URL || "http://localhost:3000";
++
+ const TEST_USER_EMAIL = process.env.PLAYWRIGHT_TEST_EMAIL || "e2e-test@nowing.net";
+ const TEST_USER_PASSWORD = process.env.PLAYWRIGHT_TEST_PASSWORD || "E2eTestPassword123!";
+ const E2E_MINT_SECRET = process.env.E2E_MINT_SECRET || "local-e2e-mint-secret-not-for-production";
+@@ -31,6 +33,7 @@ export async function mintTestToken(
+ 		headers: {
+ 			"Content-Type": "application/json",
+ 			"X-E2E-Mint-Secret": E2E_MINT_SECRET,
++			Origin: FRONTEND_ORIGIN,
+ 		},
+ 	});
+ 	if (!response.ok()) {
+@@ -45,13 +48,14 @@ export async function mintTestToken(
+ 	return access_token;
+ }
+ 
+-export async function loginAsTestUser(request: APIRequestContext): Promise<string> {
++export async function loginUser(
++	request: APIRequestContext,
++	email: string,
++	password: string
++): Promise<string> {
+ 	const response = await request.post(`${BACKEND_URL}/auth/desktop/login`, {
+-		data: {
+-			email: TEST_USER_EMAIL,
+-			password: TEST_USER_PASSWORD,
+-		},
+-		headers: { "Content-Type": "application/json" },
++		data: { email, password },
++		headers: { "Content-Type": "application/json", Origin: FRONTEND_ORIGIN },
+ 	});
+ 
+ 	if (!response.ok()) {
+@@ -67,6 +71,26 @@ export async function loginAsTestUser(request: APIRequestContext): Promise<strin
+ 	return access_token;
+ }
+ 
++export async function loginAsTestUser(request: APIRequestContext): Promise<string> {
++	return loginUser(request, TEST_USER_EMAIL, TEST_USER_PASSWORD);
++}
++
++export async function registerUser(
++	request: APIRequestContext,
++	email: string,
++	password: string
++): Promise<void> {
++	const response = await request.post(`${BACKEND_URL}/auth/register`, {
++		data: { email, password },
++		headers: { "Content-Type": "application/json", Origin: FRONTEND_ORIGIN },
++	});
++	if (!response.ok()) {
++		throw new Error(
++			`Register at ${BACKEND_URL}/auth/register failed (${response.status()}): ${await response.text()}`
++		);
++	}
++}
++
+ /**
+  * Get a bearer token by trying the rate-limit-free mint endpoint first
+  * and falling back to /auth/desktop/login if the e2e endpoint isn't mounted
+diff --git a/nowing_web/tests/helpers/api/workspaces.ts b/nowing_web/tests/helpers/api/workspaces.ts
+index 634497f7e..b402966fc 100644
+--- a/nowing_web/tests/helpers/api/workspaces.ts
++++ b/nowing_web/tests/helpers/api/workspaces.ts
+@@ -7,6 +7,64 @@ export type WorkspaceRow = {
+ 	description: string | null;
+ };
+ 
++export type RoleRow = {
++	id: number;
++	name: string;
++	description: string | null;
++};
++
++export type InviteRow = {
++	id: number;
++	invite_code: string;
++	workspace_id: number;
++	role: RoleRow | null;
++};
++
++export async function listWorkspaceRoles(
++	request: APIRequestContext,
++	token: string,
++	workspaceId: number
++): Promise<RoleRow[]> {
++	const response = await request.get(`${BACKEND_URL}/api/v1/workspaces/${workspaceId}/roles`, {
++		headers: authHeaders(token),
++	});
++	if (!response.ok()) {
++		throw new Error(`listWorkspaceRoles failed (${response.status()}): ${await response.text()}`);
++	}
++	return (await response.json()) as RoleRow[];
++}
++
++export async function createInvite(
++	request: APIRequestContext,
++	token: string,
++	workspaceId: number,
++	email: string,
++	roleId: number
++): Promise<InviteRow> {
++	const response = await request.post(`${BACKEND_URL}/api/v1/workspaces/${workspaceId}/invites`, {
++		headers: authHeaders(token),
++		data: { email, role_id: roleId },
++	});
++	if (!response.ok()) {
++		throw new Error(`createInvite failed (${response.status()}): ${await response.text()}`);
++	}
++	return (await response.json()) as InviteRow;
++}
++
++export async function acceptInvite(
++	request: APIRequestContext,
++	token: string,
++	inviteCode: string
++): Promise<void> {
++	const response = await request.post(`${BACKEND_URL}/api/v1/invites/accept`, {
++		headers: authHeaders(token),
++		data: { invite_code: inviteCode },
++	});
++	if (!response.ok()) {
++		throw new Error(`acceptInvite failed (${response.status()}): ${await response.text()}`);
++	}
++}
++
+ export async function createWorkspace(
+ 	request: APIRequestContext,
+ 	token: string,
+--- /dev/null
++++ nowing_web/components/settings/workspace-mcp-tools-control.tsx
+index 000000000..34ad1e389
+--- /dev/null
++++ b/nowing_web/components/settings/workspace-mcp-tools-control.tsx
+@@ -0,0 +1,137 @@
++"use client";
++
++import { useQuery } from "@tanstack/react-query";
++import { useAtomValue } from "jotai";
++import { useCallback, useMemo } from "react";
++import { toast } from "sonner";
++import { updateWorkspaceMcpToolMutationAtom } from "@/atoms/workspaces/workspace-mutation.atoms";
++import { Button } from "@/components/ui/button";
++import { Label } from "@/components/ui/label";
++import { Skeleton } from "@/components/ui/skeleton";
++import { Switch } from "@/components/ui/switch";
++import type { WorkspaceMcpTool } from "@/contracts/types/workspace.types";
++import { workspacesApiService } from "@/lib/apis/workspaces-api.service";
++import { cacheKeys } from "@/lib/query-client/cache-keys";
++import { cn } from "@/lib/utils";
++
++interface WorkspaceMcpToolsControlProps {
++	workspaceId: number;
++	isOwner: boolean;
++	className?: string;
++}
++
++const groupLabels: Record<string, string> = {
++	workspace: "Workspace",
++	scraper: "Scrapers",
++	run_history: "Run history",
++	knowledge_base: "Knowledge base",
++};
++
++export function WorkspaceMcpToolsControl({
++	workspaceId,
++	isOwner,
++	className,
++}: WorkspaceMcpToolsControlProps) {
++	const { mutateAsync: updateTool } = useAtomValue(updateWorkspaceMcpToolMutationAtom);
++
++	const {
++		data: tools,
++		isLoading,
++		isError,
++		refetch,
++	} = useQuery({
++		queryKey: cacheKeys.workspaces.mcpTools(workspaceId),
++		queryFn: () => workspacesApiService.getWorkspaceMcpTools(workspaceId),
++		enabled: !!workspaceId,
++	});
++
++	const groupedTools = useMemo(() => {
++		const groups: Record<string, WorkspaceMcpTool[]> = {};
++		for (const tool of tools ?? []) {
++			if (!groups[tool.group]) groups[tool.group] = [];
++			groups[tool.group].push(tool);
++		}
++		return groups;
++	}, [tools]);
++
++	const handleToggle = useCallback(
++		async (toolName: string, enabled: boolean) => {
++			if (!isOwner) return;
++			try {
++				await updateTool({ id: workspaceId, tool_name: toolName, enabled });
++			} catch (error) {
++				console.error("Error updating MCP tool:", error);
++				toast.error(error instanceof Error ? error.message : "Failed to update tool");
++			}
++		},
++		[isOwner, updateTool, workspaceId]
++	);
++
++	if (isLoading) {
++		return (
++			<div className={cn("space-y-4", className)}>
++				<Skeleton className="h-4 w-40" />
++				<div className="space-y-3">
++					{["skeleton-1", "skeleton-2", "skeleton-3", "skeleton-4", "skeleton-5"].map((key) => (
++						<div key={key} className="flex items-center justify-between">
++							<Skeleton className="h-4 w-48" />
++							<Skeleton className="h-6 w-11 rounded-full" />
++						</div>
++					))}
++				</div>
++			</div>
++		);
++	}
++
++	if (isError) {
++		return (
++			<div className={cn("space-y-2", className)}>
++				<Label>MCP tools</Label>
++				<p className="text-xs text-destructive">Failed to load MCP tools.</p>
++				<Button variant="outline" size="sm" onClick={() => refetch()}>
++					Retry
++				</Button>
++			</div>
++		);
++	}
++
++	return (
++		<section aria-label="MCP tools" className={cn("space-y-6", className)}>
++			<div className="space-y-1">
++				<Label>MCP tools</Label>
++				<p className="text-xs text-muted-foreground">
++					Control which built-in MCP tools are available in this workspace.
++				</p>
++			</div>
++
++			{Object.entries(groupedTools).map(([group, groupTools]) => (
++				<div key={group} className="space-y-3">
++					<h4 className="text-sm font-semibold">{groupLabels[group] ?? group}</h4>
++					<div className="space-y-3">
++						{groupTools.map((tool) => {
++							const displayName = tool.name.replace(/_/g, " ");
++							return (
++								<div key={tool.name} className="flex items-center justify-between gap-4">
++									<div className="min-w-0">
++										<p className="text-sm font-medium truncate" title={tool.name}>
++											{displayName}
++										</p>
++										{tool.is_system && (
++											<p className="text-xs text-muted-foreground">Always enabled</p>
++										)}
++									</div>
++									<Switch
++										data-testid={`toggle-${tool.name}`}
++										checked={tool.enabled}
++										disabled={!isOwner || tool.is_system}
++										onCheckedChange={(checked) => handleToggle(tool.name, checked)}
++									/>
++								</div>
++							);
++						})}
++					</div>
++				</div>
++			))}
++		</section>
++	);
++}
+--- /dev/null
++++ nowing_backend/app/mcp_tools.py
+index 000000000..d91f6b32e
+--- /dev/null
++++ b/nowing_backend/app/mcp_tools.py
+@@ -0,0 +1,53 @@
++"""Canonical catalog of built-in MCP tools exposed by the Nowing MCP server.
++
++This module is the single source of truth for tool names and groups used by:
++- the backend API that returns per-workspace tool settings,
++- the web UI that renders toggles,
++- and (indirectly) the MCP server's own tool manifest.
++
++Keep it alphabetized by tool name for stable diffs.
++"""
++
++from __future__ import annotations
++
++from enum import StrEnum
++
++
++class McpToolGroup(StrEnum):
++    WORKSPACE = "workspace"
++    SCRAPER = "scraper"
++    RUN_HISTORY = "run_history"
++    KNOWLEDGE_BASE = "knowledge_base"
++
++
++MCP_TOOL_CATALOG: list[dict[str, str]] = [
++    {"name": "nowing_list_workspaces", "group": McpToolGroup.WORKSPACE},
++    {"name": "nowing_select_workspace", "group": McpToolGroup.WORKSPACE},
++    {"name": "nowing_amazon_scrape", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_chainlens_research", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_google_maps_reviews", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_google_maps_scrape", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_google_search", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_instagram_details", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_instagram_scrape", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_reddit_scrape", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_tiktok_comments", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_tiktok_scrape", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_tiktok_trending", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_tiktok_user_search", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_web_crawl", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_youtube_comments", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_youtube_scrape", "group": McpToolGroup.SCRAPER},
++    {"name": "nowing_get_scraper_run", "group": McpToolGroup.RUN_HISTORY},
++    {"name": "nowing_list_scraper_runs", "group": McpToolGroup.RUN_HISTORY},
++    {"name": "nowing_add_document", "group": McpToolGroup.KNOWLEDGE_BASE},
++    {"name": "nowing_delete_document", "group": McpToolGroup.KNOWLEDGE_BASE},
++    {"name": "nowing_get_document", "group": McpToolGroup.KNOWLEDGE_BASE},
++    {"name": "nowing_list_documents", "group": McpToolGroup.KNOWLEDGE_BASE},
++    {"name": "nowing_search_knowledge_base", "group": McpToolGroup.KNOWLEDGE_BASE},
++    {"name": "nowing_update_document", "group": McpToolGroup.KNOWLEDGE_BASE},
++    {"name": "nowing_upload_file", "group": McpToolGroup.KNOWLEDGE_BASE},
++]
++
++MCP_TOOL_SYSTEM_TOOLS = {"nowing_list_workspaces", "nowing_select_workspace"}
++MCP_TOOL_NAMES = {t["name"] for t in MCP_TOOL_CATALOG}
+--- /dev/null
++++ nowing_backend/alembic/versions/175_add_workspace_mcp_tool_settings.py
+index 000000000..a0915eb07
+--- /dev/null
++++ b/nowing_backend/alembic/versions/175_add_workspace_mcp_tool_settings.py
+@@ -0,0 +1,60 @@
++"""Add workspace_mcp_tool_settings table.
++
++Revision ID: 175
++Revises: 174
++"""
++
++from collections.abc import Sequence
++
++import sqlalchemy as sa
++
++from alembic import op
++
++revision: str = "175"
++down_revision: str | None = "174"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    op.create_table(
++        "workspace_mcp_tool_settings",
++        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
++        sa.Column(
++            "workspace_id",
++            sa.Integer(),
++            sa.ForeignKey("workspaces.id", ondelete="CASCADE"),
++            nullable=False,
++        ),
++        sa.Column("tool_name", sa.String(120), nullable=False),
++        sa.Column(
++            "enabled",
++            sa.Boolean(),
++            nullable=False,
++            server_default=sa.text("true"),
++        ),
++        sa.Column(
++            "created_at",
++            sa.TIMESTAMP(timezone=True),
++            server_default=sa.text("now()"),
++            nullable=False,
++        ),
++        sa.PrimaryKeyConstraint("id"),
++        sa.UniqueConstraint(
++            "workspace_id", "tool_name", name="uq_workspace_mcp_tool"
++        ),
++    )
++    op.create_index(
++        "ix_workspace_mcp_tool_settings_workspace_id",
++        "workspace_mcp_tool_settings",
++        ["workspace_id"],
++    )
++    op.create_index(
++        "ix_workspace_mcp_tool_settings_tool_name",
++        "workspace_mcp_tool_settings",
++        ["tool_name"],
++    )
++
++
++def downgrade() -> None:
++    op.drop_table("workspace_mcp_tool_settings")
+--- /dev/null
++++ nowing_backend/tests/integration/workspaces/conftest.py
+index 000000000..3d5d6da57
+--- /dev/null
++++ b/nowing_backend/tests/integration/workspaces/conftest.py
+@@ -0,0 +1,224 @@
++"""Fixtures for workspace-scoped integration tests."""
++
++from __future__ import annotations
++
++from collections.abc import AsyncGenerator
++from uuid import uuid4
++
++import httpx
++import pytest
++import pytest_asyncio
++from httpx import ASGITransport
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.app import app, limiter
++from app.auth.context import AuthContext
++from app.db import (
++    User,
++    Workspace,
++    WorkspaceMembership,
++    WorkspaceRole,
++    get_async_session,
++)
++from app.users import get_auth_context
++
++pytestmark = pytest.mark.integration
++
++limiter.enabled = False
++
++
++@pytest_asyncio.fixture
++async def db_other_user(db_session: AsyncSession) -> User:
++    """A user who is not a member of db_workspace."""
++    user = User(
++        id=uuid4(),
++        email="other@nowing.net",
++        hashed_password="hashed",
++        is_active=True,
++        is_superuser=False,
++        is_verified=True,
++    )
++    db_session.add(user)
++    await db_session.flush()
++    return user
++
++
++async def _add_member(
++    db_session: AsyncSession,
++    workspace: Workspace,
++    user: User,
++    role_name: str,
++) -> WorkspaceMembership:
++    result = await db_session.execute(
++        select(WorkspaceRole).where(
++            WorkspaceRole.workspace_id == workspace.id,
++            WorkspaceRole.name == role_name,
++        )
++    )
++    role = result.scalar_one()
++    membership = WorkspaceMembership(
++        user_id=user.id,
++        workspace_id=workspace.id,
++        role_id=role.id,
++        is_owner=(role_name == "Owner"),
++    )
++    db_session.add(membership)
++    await db_session.flush()
++    return membership
++
++
++@pytest_asyncio.fixture
++async def db_editor_user(
++    db_session: AsyncSession,
++    db_workspace: Workspace,
++) -> User:
++    """An Editor member of db_workspace."""
++    user = User(
++        id=uuid4(),
++        email="editor@nowing.net",
++        hashed_password="hashed",
++        is_active=True,
++        is_superuser=False,
++        is_verified=True,
++    )
++    db_session.add(user)
++    await db_session.flush()
++    await _add_member(db_session, db_workspace, user, "Editor")
++    return user
++
++
++@pytest_asyncio.fixture
++async def db_viewer_user(
++    db_session: AsyncSession,
++    db_workspace: Workspace,
++) -> User:
++    """A Viewer member of db_workspace."""
++    user = User(
++        id=uuid4(),
++        email="viewer@nowing.net",
++        hashed_password="hashed",
++        is_active=True,
++        is_superuser=False,
++        is_verified=True,
++    )
++    db_session.add(user)
++    await db_session.flush()
++    await _add_member(db_session, db_workspace, user, "Viewer")
++    return user
++
++
++@pytest_asyncio.fixture
++async def client(
++    db_session: AsyncSession,
++    db_user: User,
++) -> AsyncGenerator[httpx.AsyncClient, None]:
++    """Authenticated as the workspace owner (db_user)."""
++    async def override_session() -> AsyncGenerator[AsyncSession, None]:
++        yield db_session
++
++    async def override_auth() -> AuthContext:
++        return AuthContext.session(db_user)
++
++    previous_overrides = app.dependency_overrides.copy()
++    app.dependency_overrides[get_async_session] = override_session
++    app.dependency_overrides[get_auth_context] = override_auth
++
++    try:
++        async with httpx.AsyncClient(
++            transport=ASGITransport(app=app),
++            base_url="http://test",
++            timeout=30.0,
++            follow_redirects=False,
++        ) as test_client:
++            yield test_client
++    finally:
++        app.dependency_overrides.clear()
++        app.dependency_overrides.update(previous_overrides)
++
++
++@pytest_asyncio.fixture
++async def client_as_editor(
++    db_session: AsyncSession,
++    db_editor_user: User,
++) -> AsyncGenerator[httpx.AsyncClient, None]:
++    """Authenticated as an Editor member."""
++    async def override_session() -> AsyncGenerator[AsyncSession, None]:
++        yield db_session
++
++    async def override_auth() -> AuthContext:
++        return AuthContext.session(db_editor_user)
++
++    previous_overrides = app.dependency_overrides.copy()
++    app.dependency_overrides[get_async_session] = override_session
++    app.dependency_overrides[get_auth_context] = override_auth
++
++    try:
++        async with httpx.AsyncClient(
++            transport=ASGITransport(app=app),
++            base_url="http://test",
++            timeout=30.0,
++            follow_redirects=False,
++        ) as test_client:
++            yield test_client
++    finally:
++        app.dependency_overrides.clear()
++        app.dependency_overrides.update(previous_overrides)
++
++
++@pytest_asyncio.fixture
++async def client_as_viewer(
++    db_session: AsyncSession,
++    db_viewer_user: User,
++) -> AsyncGenerator[httpx.AsyncClient, None]:
++    """Authenticated as a Viewer member."""
++    async def override_session() -> AsyncGenerator[AsyncSession, None]:
++        yield db_session
++
++    async def override_auth() -> AuthContext:
++        return AuthContext.session(db_viewer_user)
++
++    previous_overrides = app.dependency_overrides.copy()
++    app.dependency_overrides[get_async_session] = override_session
++    app.dependency_overrides[get_auth_context] = override_auth
++
++    try:
++        async with httpx.AsyncClient(
++            transport=ASGITransport(app=app),
++            base_url="http://test",
++            timeout=30.0,
++            follow_redirects=False,
++        ) as test_client:
++            yield test_client
++    finally:
++        app.dependency_overrides.clear()
++        app.dependency_overrides.update(previous_overrides)
++
++
++@pytest_asyncio.fixture
++async def client_as_other(
++    db_session: AsyncSession,
++    db_other_user: User,
++) -> AsyncGenerator[httpx.AsyncClient, None]:
++    """Authenticated as a non-member user."""
++    async def override_session() -> AsyncGenerator[AsyncSession, None]:
++        yield db_session
++
++    async def override_auth() -> AuthContext:
++        return AuthContext.session(db_other_user)
++
++    previous_overrides = app.dependency_overrides.copy()
++    app.dependency_overrides[get_async_session] = override_session
++    app.dependency_overrides[get_auth_context] = override_auth
++
++    try:
++        async with httpx.AsyncClient(
++            transport=ASGITransport(app=app),
++            base_url="http://test",
++            timeout=30.0,
++            follow_redirects=False,
++        ) as test_client:
++            yield test_client
++    finally:
++        app.dependency_overrides.clear()
++        app.dependency_overrides.update(previous_overrides)
+--- /dev/null
++++ nowing_backend/tests/integration/workspaces/test_mcp_tools.py
+index 000000000..76fe6fe5d
+--- /dev/null
++++ b/nowing_backend/tests/integration/workspaces/test_mcp_tools.py
+@@ -0,0 +1,116 @@
++"""Red-phase acceptance tests for workspace MCP tool toggles (Story 2.5).
++
++These tests describe the expected HTTP contract for the new
++`/api/v1/workspaces/{workspace_id}/mcp-tools` endpoints.
++They will fail until the backend routes and schema are implemented.
++"""
++
++from __future__ import annotations
++
++import pytest
++
++pytestmark = pytest.mark.integration
++
++BASE = "/api/v1/workspaces"
++
++
++async def test_owner_can_list_mcp_tools(client, db_workspace):
++    """GET returns all built-in MCP tools with default enabled=true."""
++    resp = await client.get(f"{BASE}/{db_workspace.id}/mcp-tools")
++
++    assert resp.status_code == 200
++    body = resp.json()
++    assert isinstance(body, list)
++    names = {item["name"] for item in body}
++    assert "nowing_google_search" in names
++    assert "nowing_search_knowledge_base" in names
++    assert "nowing_list_workspaces" in names
++    assert "nowing_select_workspace" in names
++    assert all(item.get("enabled", False) is True for item in body)
++
++
++async def test_owner_can_disable_and_list_reflects_change(client, db_workspace):
++    """PUT toggles a tool off and the next GET shows enabled=false."""
++    put_resp = await client.put(
++        f"{BASE}/{db_workspace.id}/mcp-tools/nowing_google_search",
++        json={"enabled": False},
++    )
++    assert put_resp.status_code == 200
++    assert put_resp.json()["enabled"] is False
++
++    get_resp = await client.get(f"{BASE}/{db_workspace.id}/mcp-tools")
++    assert get_resp.status_code == 200
++    tool = next(
++        item for item in get_resp.json() if item["name"] == "nowing_google_search"
++    )
++    assert tool["enabled"] is False
++
++
++async def test_editor_can_list_but_not_update(client_as_editor, db_workspace):
++    """Editor has SETTINGS_VIEW but not SETTINGS_UPDATE."""
++    get_resp = await client_as_editor.get(f"{BASE}/{db_workspace.id}/mcp-tools")
++    assert get_resp.status_code == 200
++
++    put_resp = await client_as_editor.put(
++        f"{BASE}/{db_workspace.id}/mcp-tools/nowing_google_search",
++        json={"enabled": False},
++    )
++    assert put_resp.status_code == 403
++
++
++async def test_viewer_can_list_but_not_update(client_as_viewer, db_workspace):
++    """Viewer has SETTINGS_VIEW but not SETTINGS_UPDATE."""
++    get_resp = await client_as_viewer.get(f"{BASE}/{db_workspace.id}/mcp-tools")
++    assert get_resp.status_code == 200
++
++    put_resp = await client_as_viewer.put(
++        f"{BASE}/{db_workspace.id}/mcp-tools/nowing_google_search",
++        json={"enabled": False},
++    )
++    assert put_resp.status_code == 403
++
++
++async def test_non_member_cannot_access(client_as_other, db_workspace):
++    """A user with no workspace membership is denied both read and write."""
++    get_resp = await client_as_other.get(f"{BASE}/{db_workspace.id}/mcp-tools")
++    assert get_resp.status_code == 403
++
++    put_resp = await client_as_other.put(
++        f"{BASE}/{db_workspace.id}/mcp-tools/nowing_google_search",
++        json={"enabled": False},
++    )
++    assert put_resp.status_code == 403
++
++
++async def test_put_rejects_unknown_tool_name(client, db_workspace):
++    """Toggling a tool not in the catalog returns 400."""
++    resp = await client.put(
++        f"{BASE}/{db_workspace.id}/mcp-tools/nowing_not_a_real_tool",
++        json={"enabled": False},
++    )
++    assert resp.status_code == 400
++
++
++async def test_put_rejects_system_tools(client, db_workspace):
++    """Workspace selector tools cannot be disabled."""
++    for tool_name in ("nowing_list_workspaces", "nowing_select_workspace"):
++        resp = await client.put(
++            f"{BASE}/{db_workspace.id}/mcp-tools/{tool_name}",
++            json={"enabled": False},
++        )
++        assert resp.status_code == 400
++
++
++async def test_put_validates_enabled_boolean(client, db_workspace):
++    """Missing or malformed `enabled` body returns 422."""
++    resp = await client.put(
++        f"{BASE}/{db_workspace.id}/mcp-tools/nowing_google_search",
++        json={},
++    )
++    assert resp.status_code == 422
++
++    resp2 = await client.put(
++        f"{BASE}/{db_workspace.id}/mcp-tools/nowing_google_search",
++        json={"enabled": "false"},
++    )
++    assert resp2.status_code == 422
+--- /dev/null
++++ nowing_mcp/tests/test_mcp_tool_filter.py
+index 000000000..ae478e960
+--- /dev/null
++++ b/nowing_mcp/tests/test_mcp_tool_filter.py
+@@ -0,0 +1,172 @@
++"""Red-phase acceptance tests for MCP tool filtering by workspace (Story 2.5).
++
++These tests will fail until `WorkspaceAwareFastMCP` is implemented and
++`mcp_server/selfcheck.py` `EXPECTED_TOOLS` is updated to include
++`nowing_chainlens_research`.
++"""
++
++from __future__ import annotations
++
++import asyncio
++from types import SimpleNamespace
++
++import pytest
++
++from mcp.server.lowlevel.server import request_ctx as mcp_request_ctx
++from mcp_server.config import Settings
++from mcp_server.core.auth import identity
++from mcp_server.selfcheck import EXPECTED_TOOLS, run as selfcheck_run
++from mcp_server.server import build_server
++
++
++class FakeNowingClient:
++    """Records calls and serves canned workspace/tool-setting responses."""
++
++    def __init__(self, *, api_base: str, timeout: float, fallback_api_key: str | None) -> None:
++        self.api_base = api_base
++        self.timeout = timeout
++        self.fallback_api_key = fallback_api_key
++        self.calls: list[tuple[str, str]] = []
++
++    async def request(self, method: str, path: str, **_kwargs):
++        self.calls.append((method, path))
++        if (method, path) == ("GET", "/workspaces"):
++            return [{"id": 1, "name": "Test"}]
++        if (method, path) == ("GET", "/workspaces/1/mcp-tools"):
++            # Every tool is enabled except one scraper.
++            return [
++                {"name": "nowing_list_workspaces", "enabled": True},
++                {"name": "nowing_select_workspace", "enabled": True},
++                {"name": "nowing_google_search", "enabled": False},
++            ]
++        return []
++
++
++@pytest.fixture
++def settings() -> Settings:
++    return Settings(
++        base_url="http://localhost:8000",
++        api_key="nw_pat_test",
++        api_prefix="/api/v1",
++        timeout=5.0,
++        default_workspace="Test",
++        host="127.0.0.1",
++        port=8080,
++    )
++
++
++def test_selfcheck_expects_chainlens_research():
++    """The offline selfcheck catalog must include `nowing_chainlens_research`."""
++    assert "nowing_chainlens_research" in EXPECTED_TOOLS
++
++
++def test_selfcheck_passes_after_catalog_sync():
++    """The offline manifest is healthy once the catalog is in sync."""
++    problems = selfcheck_run()
++    assert problems == []
++
++
++def test_list_tools_filters_by_workspace_settings(monkeypatch, settings):
++    """Given a disabled tool in backend settings, `tools/list` omits it."""
++    monkeypatch.setattr("mcp_server.server.NowingClient", FakeNowingClient)
++
++    mcp, _client = build_server(settings)
++
++    # Simulate an active request context so the server attempts workspace resolution.
++    token = mcp_request_ctx.set(SimpleNamespace())
++    identity_token = identity.bind_api_key("nw_pat_test")
++
++    try:
++        tools = asyncio.run(mcp.list_tools())
++    finally:
++        identity.unbind_api_key(identity_token)
++        mcp_request_ctx.reset(token)
++
++    names = {tool.name for tool in tools}
++    assert "nowing_list_workspaces" in names
++    assert "nowing_select_workspace" in names
++    assert "nowing_google_search" not in names
++
++
++def test_call_tool_rejects_disabled_tool(monkeypatch, settings):
++    """Calling a disabled tool for the active workspace returns an error."""
++    monkeypatch.setattr("mcp_server.server.NowingClient", FakeNowingClient)
++
++    mcp, _client = build_server(settings)
++
++    token = mcp_request_ctx.set(SimpleNamespace())
++    identity_token = identity.bind_api_key("nw_pat_test")
++
++    try:
++        with pytest.raises(Exception) as exc_info:
++            asyncio.run(
++                mcp.call_tool("nowing_google_search", {"queries": ["anything"]})
++            )
++        assert "disabled" in str(exc_info.value).lower()
++    finally:
++        identity.unbind_api_key(identity_token)
++        mcp_request_ctx.reset(token)
++
++
++def test_call_tool_uses_workspace_argument(monkeypatch, settings):
++    """When `workspace` argument differs from active workspace, guard uses it."""
++    # This test documents the expected behavior for workspace-scoped tool calls.
++    # It will fail until `WorkspaceAwareFastMCP.call_tool` resolves the
++    # `workspace` argument and fetches that workspace's settings.
++
++    class WorkspaceArgumentClient(FakeNowingClient):
++        async def request(self, method: str, path: str, **_kwargs):
++            self.calls.append((method, path))
++            if (method, path) == ("GET", "/workspaces"):
++                return [
++                    {"id": 1, "name": "Active"},
++                    {"id": 2, "name": "Other"},
++                ]
++            if (method, path) == ("GET", "/workspaces/2/mcp-tools"):
++                return [
++                    {"name": "nowing_list_workspaces", "enabled": True},
++                    {"name": "nowing_select_workspace", "enabled": True},
++                    {"name": "nowing_google_search", "enabled": False},
++                ]
++            return []
++
++    monkeypatch.setattr("mcp_server.server.NowingClient", WorkspaceArgumentClient)
++
++    mcp, _client = build_server(settings)
++    mcp_request_ctx.set(SimpleNamespace())
++    identity_token = identity.bind_api_key("nw_pat_test")
++
++    try:
++        # Active workspace would be 1; explicit argument is 2 and disables search.
++        with pytest.raises(Exception) as exc_info:
++            asyncio.run(
++                mcp.call_tool(
++                    "nowing_google_search",
++                    {"queries": ["anything"], "workspace": "Other"},
++                )
++            )
++        assert "disabled" in str(exc_info.value).lower()
++    finally:
++        identity.unbind_api_key(identity_token)
++
++
++def test_call_tool_fail_closed_on_backend_error(monkeypatch, settings):
++    """If backend settings cannot be fetched, `call_tool` is denied."""
++
++    class FailingClient(FakeNowingClient):
++        async def request(self, method: str, path: str, **_kwargs):
++            self.calls.append((method, path))
++            raise RuntimeError("backend unreachable")
++
++    monkeypatch.setattr("mcp_server.server.NowingClient", FailingClient)
++
++    mcp, _client = build_server(settings)
++    mcp_request_ctx.set(SimpleNamespace())
++    identity_token = identity.bind_api_key("nw_pat_test")
++
++    try:
++        with pytest.raises(Exception) as exc_info:
++            asyncio.run(mcp.call_tool("nowing_google_search", {"queries": ["x"]}))
++        assert "enabled" in str(exc_info.value).lower()
++    finally:
++        identity.unbind_api_key(identity_token)
+--- /dev/null
++++ nowing_web/tests/workspace-settings/mcp-tools.spec.ts
+index 000000000..d107fb176
+--- /dev/null
++++ b/nowing_web/tests/workspace-settings/mcp-tools.spec.ts
+@@ -0,0 +1,105 @@
++import { expect, test } from "@playwright/test";
++import { acquireTestToken, loginUser, registerUser } from "../helpers/api/auth";
++import {
++	acceptInvite,
++	createInvite,
++	createWorkspace,
++	deleteWorkspace,
++	listWorkspaceRoles,
++} from "../helpers/api/workspaces";
++
++/**
++ * E2E acceptance tests for Story 2.5: Workspace MCP Tool Toggle.
++ */
++
++test.describe("Workspace MCP tools", () => {
++	let workspaceId: number;
++	let ownerToken: string;
++
++	test.beforeEach(async ({ request }) => {
++		ownerToken = await acquireTestToken(request);
++		const workspace = await createWorkspace(request, ownerToken, `ATDD MCP Tools ${Date.now()}`);
++		workspaceId = workspace.id;
++	});
++
++	test.afterEach(async ({ request }) => {
++		await deleteWorkspace(request, ownerToken, workspaceId);
++	});
++
++	test("owner sees all MCP tools with toggles on workspace settings", async ({ page }) => {
++		await page.goto(`/dashboard/${workspaceId}/workspace-settings/general`);
++
++		const section = page.getByRole("region", { name: /mcp tools/i });
++		await expect(section).toBeVisible();
++
++		// Built-in scraper and KB tools should appear.
++		await expect(section.getByText(/google search/i)).toBeVisible();
++		await expect(section.getByText(/search knowledge base/i)).toBeVisible();
++
++		// Selector tools are always on and should not be toggle-able.
++		const listWorkspacesToggle = section.locator("[data-testid='toggle-nowing_list_workspaces']");
++		await expect(listWorkspacesToggle).toBeDisabled();
++	});
++
++	test("owner can disable a tool and the state persists after reload", async ({ page }) => {
++		await page.goto(`/dashboard/${workspaceId}/workspace-settings/general`);
++
++		const section = page.getByRole("region", { name: /mcp tools/i });
++		await expect(section).toBeVisible();
++
++		const toggle = section.locator("[data-testid='toggle-nowing_google_search']");
++		await expect(toggle).toBeVisible();
++		await expect(toggle).toBeChecked();
++
++		await toggle.click();
++		await expect(toggle).not.toBeChecked();
++
++		// State should survive a reload.
++		await page.reload();
++		await expect(section).toBeVisible();
++		await expect(toggle).not.toBeChecked();
++	});
++
++	test("non-owner sees MCP tools read-only", async ({ browser, request }) => {
++		const memberEmail = `e2e-member-${Date.now()}@nowing.net`;
++		const memberPassword = "E2eMemberPassword123!";
++		await registerUser(request, memberEmail, memberPassword);
++		const memberToken = await loginUser(request, memberEmail, memberPassword);
++
++		const roles = await listWorkspaceRoles(request, ownerToken, workspaceId);
++		const editorRole = roles.find((r) => r.name === "Editor");
++		if (!editorRole) throw new Error("Editor role not found");
++
++		const invite = await createInvite(request, ownerToken, workspaceId, memberEmail, editorRole.id);
++		await acceptInvite(request, memberToken, invite.invite_code);
++
++		const memberContext = await browser.newContext({
++			storageState: {
++				cookies: [
++					{
++						name: process.env.SESSION_COOKIE_NAME || "nowing_session",
++						value: memberToken,
++						domain: "localhost",
++						path: "/",
++						httpOnly: true,
++						secure: false,
++						sameSite: "Lax",
++						expires: Math.floor(Date.now() / 1000) + 3600,
++					},
++				],
++				origins: [],
++			},
++		});
++		const memberPage = await memberContext.newPage();
++		await memberPage.goto(`/dashboard/${workspaceId}/workspace-settings/general`);
++
++		const section = memberPage.getByRole("region", { name: /mcp tools/i });
++		await expect(section).toBeVisible();
++
++		const toggle = section.locator("[data-testid='toggle-nowing_google_search']");
++		await expect(toggle).toBeVisible();
++		await expect(toggle).toBeDisabled();
++
++		await memberContext.close();
++	});
++});

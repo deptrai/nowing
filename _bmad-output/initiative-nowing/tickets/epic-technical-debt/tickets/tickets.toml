@@ -1,0 +1,96 @@
+# Epic 30 — Technical Debt
+
+[[entry]]
+id = 2
+type = "story"
+title = "Redis event bus subscribe failure state leak"
+description = '''
+*Status: done.* On subscribe timeout, remove the channel from the `subscribers` dict and add retry with exponential backoff so cross-replica delivery does not fail silently.
+
+Acceptance criteria (v6):
+*Status: done.* On subscribe timeout, remove the channel from the `subscribers` dict and add retry with exponential backoff so cross-replica delivery does not fail silently.
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "30-2-redis-event-bus-subscribe-failure-state-leak"
+
+[[entry]]
+id = 5
+type = "story"
+title = "title_gen.py lacks timeout/retry on litellm.acompletion"
+description = '''
+*Status: done.* Add explicit `timeout` and `num_retries` to `title_gen.py` `litellm.acompletion()` calls so chat title generation cannot hang for 120s+ on slow models.
+
+Acceptance criteria (v6):
+*Status: done.* Add explicit `timeout` and `num_retries` to `title_gen.py` `litellm.acompletion()` calls so chat title generation cannot hang for 120s+ on slow models.
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "30-5-title-gen-py-lacks-timeout-retry-on-litellm-acompl"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Epic 13 canonical entity cleanup"
+description = '''
+*Status: done.* Remove `app/canonical/`, `canonical_entities_routes.py`, models, tests, and migration `d33c362fa627` dropping canonical tables after verifying zero live callers.
+
+Acceptance criteria (v6):
+*Status: done.* Remove `app/canonical/`, `canonical_entities_routes.py`, models, tests, and migration `d33c362fa627` dropping canonical tables after verifying zero live callers.
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "30-8-epic-13-canonical-entity-cleanup"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Technical Debt Retirement & System Hardening"
+description = '''
+*Status: done.* Consolidation of micro-scope technical debt stories (30.1, 30.3, 30.4, 30.6, 30.7):
+
+Acceptance criteria (v6):
+*Status: done.* Consolidation of micro-scope technical debt stories (30.1, 30.3, 30.4, 30.6, 30.7):
+- **30.1**: Idempotency key & dedup lock for `POST /automations/{id}/run`.
+- **30.3**: Storage quota reconciliation between `DocumentFile` and storage backend.
+- **30.4**: Atomic `SELECT ... FOR UPDATE` merge for `PATCH /users/me/notification-preferences`.
+- **30.6**: Explicit `num_retries=1` in `scripts/verify_chat_image_capability.py`.
+- **30.7**: Comprehensive unit tests for `test_model()` in `model_connection_service.py`.
+'''
+verify = "**30.1**: Idempotency key & dedup lock for `POST /automations/{id}/run`."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "30-9-technical-debt-retirement-system-hardening"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Frontend Navigation Performance & Layout Modernization"
+description = '''
+*Status: ready-for-dev.* Consolidates frontend technical debt and eliminates navigation delays and UI freezing when switching dashboard views:
+
+Acceptance criteria (v6):
+*Status: ready-for-dev.* Consolidates frontend technical debt and eliminates navigation delays and UI freezing when switching dashboard views:
+- **Instant Navigation & Prefetch**: Refactor `Sidebar.tsx`, `SidebarButton.tsx`, `IconRail.tsx`, and `AllChatsSidebar.tsx` from raw `router.push()` buttons to polymorphic Next.js `<Link href="..." prefetch={true}>` with hover prefetch triggers and instant `:active` visual state.
+- **Comprehensive Route Loading Boundaries**: Standardize `DashboardPageSkeleton.tsx` as a pure Server Component (CLS < 0.05). Provide universal root fallback `loading.tsx` in `app/dashboard/[workspace_id]/` and dedicated `loading.tsx` skeletons across all leaf routes (`health`, `usage`, `connectors`, `automations`, `artifacts`, `playbooks`, `chats`, `workspace-settings`, `user-settings`, `crm`, `leads`, `research`, `team`, `governance`) ensuring zero frozen UI transitions (< 50ms visual response).
+- **Persistent Shell & Layout Stability**: Unify `MainContentPanel` and `WorkspacePanel` inside `LayoutShell.tsx` into a single persistent `<main id="main-workspace-root">` element to eliminate layout thrashing and unnecessary DOM unmount/remount cycles during view transitions.
+- **Provider Decoupling & Bundle Optimization**: Decouple `Fumadocs RootProvider` from root layout to `/docs/layout.tsx`, deduplicate `useSession()` via shared atom/query, dynamic import heavy `recharts` components, and register explicit Radix UI packages in `optimizePackageImports` (`next.config.ts`).
+'''
+verify = "**Instant Navigation & Prefetch**: Refactor `Sidebar.tsx`, `SidebarButton.tsx`, `IconRail.tsx`, and `AllChatsSidebar.tsx` from raw `router.push()` buttons to polymorphic Next.js `<Link href=\"...\" prefetch={true}>` with hover prefetch triggers and instant `:active` visual state."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "30-10-frontend-navigation-performance-layout-modernizati"
+

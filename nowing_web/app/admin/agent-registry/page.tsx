@@ -241,7 +241,7 @@ export default function AgentRegistryAdminPage() {
 							<SelectValue placeholder="Status" />
 						</SelectTrigger>
 						<SelectContent>
-							<SelectItem value="all">All</SelectItem>
+							<SelectItem value="all">{t("agents_filter_all")}</SelectItem>
 							<SelectItem value="active">{t("agents_active")}</SelectItem>
 							<SelectItem value="inactive">{t("agents_inactive")}</SelectItem>
 						</SelectContent>
@@ -479,7 +479,7 @@ export default function AgentRegistryAdminPage() {
 									}
 								/>
 								<Label htmlFor="is_active" className="cursor-pointer">
-									Active
+									{t("agents_active")}
 								</Label>
 							</div>
 						</div>
@@ -487,7 +487,7 @@ export default function AgentRegistryAdminPage() {
 
 					<DialogFooter>
 						<Button variant="outline" onClick={closeDialog} disabled={isSubmitting}>
-							Cancel
+							{t("agents_cancel")}
 						</Button>
 						<Button onClick={() => void handleSave()} disabled={isSubmitting}>
 							{isSubmitting

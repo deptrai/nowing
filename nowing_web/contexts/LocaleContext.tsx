@@ -3,6 +3,7 @@
 import type React from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import enMessages from "../messages/en.json";
+import { deepMergeMessages } from "../lib/i18n-merge";
 
 export type Locale = "en" | "vi" | "es" | "pt" | "hi" | "zh" | "ko";
 
@@ -21,22 +22,27 @@ export const SUPPORTED_LOCALES: readonly Locale[] = [
  * English is the default and always available synchronously.
  */
 const loadMessages = async (locale: Locale): Promise<typeof enMessages> => {
-	switch (locale) {
-		case "vi":
-			return (await import("../messages/vi.json")).default as unknown as typeof enMessages;
-		case "es":
-			return (await import("../messages/es.json")).default as unknown as typeof enMessages;
-		case "hi":
-			return (await import("../messages/hi.json")).default as unknown as typeof enMessages;
-		case "pt":
-			return (await import("../messages/pt.json")).default as unknown as typeof enMessages;
-		case "zh":
-			return (await import("../messages/zh.json")).default as unknown as typeof enMessages;
-		case "ko":
-			return (await import("../messages/ko.json")).default as unknown as typeof enMessages;
-		default:
-			return enMessages;
-	}
+	const localized = await (async () => {
+		switch (locale) {
+			case "vi":
+				return (await import("../messages/vi.json")).default;
+			case "es":
+				return (await import("../messages/es.json")).default;
+			case "hi":
+				return (await import("../messages/hi.json")).default;
+			case "pt":
+				return (await import("../messages/pt.json")).default;
+			case "zh":
+				return (await import("../messages/zh.json")).default;
+			case "ko":
+				return (await import("../messages/ko.json")).default;
+			default:
+				return enMessages;
+		}
+	})();
+	// Partial locales lack some sections — fill gaps from English so missing
+	// keys don't surface as raw `section.key` strings.
+	return deepMergeMessages(enMessages, localized) as typeof enMessages;
 };
 
 interface LocaleContextType {
