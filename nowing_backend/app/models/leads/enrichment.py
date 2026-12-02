@@ -150,10 +150,10 @@ class VerifiedContact(Base, TimestampMixin):
         nullable=True,
         index=True,
     )
-    name = Column(String(200), nullable=True)
-    title = Column(String(200), nullable=True)
+    name = Column(Text, nullable=True)
+    title = Column(Text, nullable=True)
     email = Column(CITEXT, nullable=True, index=True)
-    phone = Column(String(200), nullable=True)
+    phone = Column(Text, nullable=True)
     verification_status = Column(
         String(20), nullable=False, default="unverified", server_default="unverified"
     )

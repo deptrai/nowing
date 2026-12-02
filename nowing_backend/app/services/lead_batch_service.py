@@ -274,6 +274,35 @@ class LeadBatchService:
         self._cipher = VerifiedContactEncryption()
         self._dnc = DncComplianceService(secret_key=config.SECRET_KEY)
 
+    async def _retry_contacts_per_row(
+        self,
+        session: AsyncSession,
+        contacts: list[dict[str, Any]],
+    ) -> None:
+        """Re-insert contacts one by one so a single bad row cannot drop the batch.
+
+        Fallback path after the bulk upsert failed (e.g. a ciphertext exceeding
+        a legacy column limit): rows that fail individually are logged with
+        their hmac and skipped, the rest of the batch survives.
+        """
+        for contact in contacts:
+            stmt = _build_contacts_upsert_stmt([contact])
+            if stmt is None:
+                continue
+            try:
+                async with session.begin_nested():
+                    await session.execute(stmt)
+            except Exception:
+                logger.exception(
+                    "verified_contacts row dropped: workspace_id=%s value_hmac=%s "
+                    "name_len=%s title_len=%s phone_len=%s",
+                    contact.get("workspace_id"),
+                    contact.get("value_hmac"),
+                    len(contact.get("name") or ""),
+                    len(contact.get("title") or ""),
+                    len(contact.get("phone") or ""),
+                )
+
     async def _null_nonexistent_client_ids(
         self, session: AsyncSession, contacts: list[dict[str, Any]]
     ) -> None:
@@ -524,6 +553,20 @@ class LeadBatchService:
                 ),
                 "email_hmac": compute_email_hmac(normalize_email(lead.get("email"))),
             }
+            # Safety net: Fernet ciphertext of a long plaintext can exceed the
+            # legacy varchar(200) limits on name/title/phone. Log loudly so the
+            # truncation bug is observable instead of nuking the batch silently.
+            for field in ("name", "title", "phone"):
+                value = contact.get(field)
+                if isinstance(value, str) and len(value) > 200:
+                    logger.warning(
+                        "verified_contacts ciphertext exceeds 200 chars after "
+                        "encrypt: field=%s len=%d value_hmac=%s (widen column "
+                        "to TEXT if not migrated yet)",
+                        field,
+                        len(value),
+                        contact["value_hmac"],
+                    )
             contacts_to_insert.append(contact)
 
         if contacts_to_insert:
@@ -531,7 +574,19 @@ class LeadBatchService:
 
             contact_upsert = _build_contacts_upsert_stmt(contacts_to_insert)
             if contact_upsert is not None:
-                await session.execute(contact_upsert)
+                try:
+                    async with session.begin_nested():
+                        await session.execute(contact_upsert)
+                except Exception:
+                    # One bad row must not kill the whole batch: retry each
+                    # contact individually inside its own savepoint, logging
+                    # and dropping only the rows that still fail.
+                    logger.exception(
+                        "verified_contacts bulk upsert failed (%d rows); "
+                        "falling back to per-row insert",
+                        len(contacts_to_insert),
+                    )
+                    await self._retry_contacts_per_row(session, contacts_to_insert)
 
         execution_time_ms = (time.monotonic() - started_at) * 1000
 
