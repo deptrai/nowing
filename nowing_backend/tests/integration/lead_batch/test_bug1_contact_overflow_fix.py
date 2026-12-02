@@ -13,8 +13,6 @@ Covers AC-B1-4:
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from sqlalchemy import func, select
 
@@ -73,8 +71,10 @@ async def test_long_plaintext_contact_persists_and_roundtrips(
         )
     ).scalar_one()
 
-    assert service._cipher.decrypt(contact.name) == long_name
-    assert service._cipher.decrypt(contact.title) == lead["title"]
+    # Plaintext is capped at 120 chars before encryption (2026-12-02 review
+    # gap): the stored value round-trips to the capped form, not the original.
+    assert service._cipher.decrypt(contact.name) == long_name[:120]
+    assert service._cipher.decrypt(contact.title) == lead["title"][:120]
     assert service._cipher.decrypt(contact.phone) == lead["phone"]
 
 

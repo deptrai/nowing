@@ -1,5 +1,6 @@
 """App factory helpers."""
 
+import asyncio
 import contextlib
 import logging
 import time
@@ -541,11 +542,31 @@ app.include_router(crud_router, prefix="/api", tags=["crud"])
 app.include_router(crud_router)
 
 
+async def _redis_health() -> str:
+    """Report Redis liveness for /health; never raise, never hang long."""
+    from app.redis_client import get_redis_client
+
+    try:
+        client = await get_redis_client()
+        await asyncio.wait_for(client.ping(), timeout=2.0)
+        return "connected"
+    except Exception:  # pragma: no mutate — health probe must never raise
+        return "missing"
+
+
 @app.get("/health", tags=["health"])
 @limiter.exempt
 async def health_check():
-    """Lightweight liveness probe exempt from rate limiting."""
-    return {"status": "ok", "build_id": _backend_build_id()}
+    """Lightweight liveness probe exempt from rate limiting.
+
+    Also reports Redis liveness so a missing Redis (which silently disables
+    lead auto-assignment) is visible instead of a bare 200.
+    """
+    return {
+        "status": "ok",
+        "build_id": _backend_build_id(),
+        "redis": await _redis_health(),
+    }
 
 
 @app.get("/ready", tags=["health"])

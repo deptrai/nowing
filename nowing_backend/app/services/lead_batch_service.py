@@ -224,9 +224,23 @@ def _build_contacts_upsert_stmt(contacts: list[dict[str, Any]]) -> Any:
 class LeadBatchService:
     """Batch ingestion orchestrator for leads and their PII contacts."""
 
+    # Defense in depth: even with TEXT columns, cap plaintext before encrypting
+    # so ciphertext stays small. An ad title used as contact name can run to
+    # hundreds of chars; 120 chars is enough to identify the listing.
+    _PII_PLAINTEXT_CAP = 120
+
     def __init__(self) -> None:
         self._cipher = VerifiedContactEncryption()
         self._dnc = DncComplianceService(secret_key=config.SECRET_KEY)
+
+    @classmethod
+    def _cap_pii_plaintext(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        if len(trimmed) <= cls._PII_PLAINTEXT_CAP:
+            return trimmed
+        return trimmed[: cls._PII_PLAINTEXT_CAP]
 
     async def _null_nonexistent_client_ids(
         self, session: AsyncSession, contacts: list[dict[str, Any]]
@@ -359,9 +373,13 @@ class LeadBatchService:
                 "client_id": lead.get("client_id"),
                 "lead_id": lead_id,
                 "name": self._cipher.encrypt(
-                    lead.get("contact_name") or lead.get("company_name")
+                    self._cap_pii_plaintext(
+                        lead.get("contact_name") or lead.get("company_name")
+                    )
                 ),
-                "title": self._cipher.encrypt(lead.get("title")),
+                "title": self._cipher.encrypt(
+                    self._cap_pii_plaintext(lead.get("title"))
+                ),
                 "email": self._cipher.encrypt(lead.get("email")),
                 "phone": self._cipher.encrypt(lead.get("phone")),
                 "verification_status": "verified",

@@ -112,6 +112,12 @@ class LeadGenOrchestrator:
         self.db = db
         self.redis = redis
         self._micro_worker: MicroExtractionWorker | None = None
+        # Fail-visible: without redis the round-robin assignment silently
+        # no-ops, so make the boot state loud in the logs.
+        logger.info(
+            "LeadGenOrchestrator init redis=%s",
+            "connected" if redis is not None else "MISSING",
+        )
 
     async def dispatch_scrape_job(
         self,
