@@ -1,0 +1,11 @@
+0
+leads(workspace_id=1) BEFORE: 0
+--- AFTER execute (2026-12-02T12:15:2xZ) ---
+leads(total): 0
+leads(workspace_id=1): 0
+verified_contacts: 0
+lead_assignments: 0
+lead_scores: 0
+lead_pipeline_stages: 0
+token_usage(last 30min): 2 rows hybrid_llm 1241 micros (11:59:48Z PO drill, 12:15:08Z QA run)
+user e2e-test credit_micros_balance: 49997518 (was 49998759 after PO drill; -1241 = QA run)
