@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 from typing import Any
@@ -118,8 +119,11 @@ class MultiSourceLeadGenTool:
         self,
         orchestrator: LeadGenOrchestrator | None = None,
         db_session: Any | None = None,
+        redis: Any | None = None,
     ) -> None:
-        self.orchestrator = orchestrator or LeadGenOrchestrator()
+        if orchestrator is None:
+            orchestrator = LeadGenOrchestrator(redis=redis)
+        self.orchestrator = orchestrator
         self.db_session = db_session
 
     async def execute(
@@ -205,6 +209,7 @@ class MultiSourceLeadGenTool:
                 table_id=table_id,
                 limit=min(limit, 10) if smoke_test else limit,
                 campaign_spec=campaign_spec,
+                db_session=self.db_session,
             )
 
         total = result.total_deduplicated

@@ -44,6 +44,24 @@ _CHUNK_TIMEOUT = _PER_CALL_TIMEOUT * (_MAX_RETRIES + 1) + 0.5
 _CIRCUIT_BREAKER_THRESHOLD = 3
 
 
+def _classify_degrade_reason(exc: BaseException) -> str:
+    """Map a chunk failure to an operational reason (AC-B2-4).
+
+    ``quota_denied`` = billing reserve rejected (empty wallet or unresolved
+    user); ``credit_exhausted`` = wallet present but insufficient; everything
+    else is a provider/tier problem.
+    """
+    from app.services.billable_calls import QuotaInsufficientError
+
+    if isinstance(exc, QuotaInsufficientError):
+        if getattr(exc, "balance_micros", 0) <= 0:
+            return "quota_denied"
+        return "credit_exhausted"
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return "timeout"
+    return "fallback_tier_unavailable"
+
+
 class MicroExtractionWorker:
     """Lightweight LLM fallback that only enriches missing lead fields."""
 
@@ -107,12 +125,19 @@ class MicroExtractionWorker:
             return_exceptions=True,
         )
 
-        # Flatten results and apply any per-chunk degradation.
+        # Flatten results and apply any per-chunk degradation. Distinguish the
+        # degrade reason so quota denials (billing bug / empty wallet) are not
+        # mistaken for provider outages (AC-B2-4; metric infra tracked as debt).
         for chunk, result in zip(chunks, results, strict=True):
             if isinstance(result, BaseException):
+                reason = _classify_degrade_reason(result)
                 logger.warning(
-                    "Micro-extraction chunk degraded for workspace %s: %s",
+                    "Micro-extraction chunk degraded for workspace %s: "
+                    "reason=%s records=%d error=%s: %s",
                     workspace_id,
+                    reason,
+                    len(chunk),
+                    type(result).__name__,
                     result,
                 )
                 for record in chunk:

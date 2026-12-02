@@ -150,10 +150,13 @@ class VerifiedContact(Base, TimestampMixin):
         nullable=True,
         index=True,
     )
-    name = Column(String(200), nullable=True)
-    title = Column(String(200), nullable=True)
+    # Fernet ciphertext grows ~1.33x plaintext with no bounded ceiling, so the
+    # PII-encrypted columns are TEXT; a VARCHAR(n) here truncated (and killed)
+    # whole ingest batches once a title/name crossed the threshold.
+    name = Column(Text, nullable=True)
+    title = Column(Text, nullable=True)
     email = Column(CITEXT, nullable=True, index=True)
-    phone = Column(String(200), nullable=True)
+    phone = Column(Text, nullable=True)
     verification_status = Column(
         String(20), nullable=False, default="unverified", server_default="unverified"
     )

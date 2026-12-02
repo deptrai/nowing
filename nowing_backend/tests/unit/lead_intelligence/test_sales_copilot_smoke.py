@@ -9,6 +9,8 @@ Verifies the 3 primary pillars of the Sales Copilot Loop:
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -124,11 +126,16 @@ async def test_smoke_4_orchestrator_smoke_test_execution():
     )
 
     orchestrator = LeadGenOrchestrator()
-    result = await orchestrator.execute_multi_source_lead_gen(
-        workspace_id=1,
-        campaign_spec=spec,
-        limit=5,
-    )
+    with patch.object(
+        orchestrator,
+        "_resolve_workspace_owner_id",
+        new=AsyncMock(return_value=uuid4()),
+    ):
+        result = await orchestrator.execute_multi_source_lead_gen(
+            workspace_id=1,
+            campaign_spec=spec,
+            limit=5,
+        )
 
     assert result is not None
     assert len(result.leads) > 0, "Smoke test should return at least 1 lead from Batdongsan"

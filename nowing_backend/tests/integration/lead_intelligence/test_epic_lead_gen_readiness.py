@@ -221,7 +221,9 @@ class TestOrchestratorPerformanceAndTelemetry:
     """Test performance, latency tracking, and metrics in LeadGenOrchestrator (Story 2 / Story 26.5)."""
 
     @pytest.mark.asyncio
-    async def test_orchestrator_latency_and_metrics_tracking(self) -> None:
+    async def test_orchestrator_latency_and_metrics_tracking(
+        self, db_session: AsyncSession, db_workspace: Workspace
+    ) -> None:
         """Orchestrator should accurately measure total execution_time_ms and per-source latency."""
         orchestrator = LeadGenOrchestrator()
 
@@ -287,8 +289,9 @@ class TestOrchestratorPerformanceAndTelemetry:
             return_value=[mock_adapter_fast, mock_adapter_slow],
         ):
             result = await orchestrator.execute_multi_source_lead_gen(
-                workspace_id=99,
+                workspace_id=db_workspace.id,
                 query="developer",
+                db_session=db_session,
             )
 
             assert isinstance(result, LeadGenOrchestratorResult)

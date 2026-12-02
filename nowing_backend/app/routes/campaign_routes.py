@@ -141,7 +141,11 @@ async def execute_campaign(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Cấu hình chiến dịch không hợp lệ: {exc}",
         ) from exc
-    orchestrator = LeadGenOrchestrator()
+
+    from app.redis_client import get_redis_client
+
+    redis_client = await get_redis_client()
+    orchestrator = LeadGenOrchestrator(redis=redis_client)
 
     if persist:
         result = await orchestrator.execute_and_persist(
@@ -155,6 +159,7 @@ async def execute_campaign(
             workspace_id=workspace_id,
             campaign_spec=spec,
             limit=spec.max_total_leads,
+            db_session=session,
         )
 
     return result

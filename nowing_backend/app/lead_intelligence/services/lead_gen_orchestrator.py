@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.lead_intelligence.adapters.base import (
@@ -88,6 +89,10 @@ class LeadGenOrchestratorResult(BaseModel):
     source_latency_ms: dict[str, float] = Field(default_factory=dict)
     deduplication_rate: float = 0.0
     location_match_metadata: LocationMatchMetadata | None = None
+
+
+class WorkspaceOwnerNotFound(Exception):
+    """A workspace-level pipeline could not resolve an owner to bill against."""
 
 
 class LeadGenOrchestrator:
@@ -461,12 +466,52 @@ class LeadGenOrchestrator:
 
         return True, 100.0
 
+    async def _resolve_workspace_owner_id(
+        self, workspace_id: int, db_session: AsyncSession | None = None
+    ) -> UUID:
+        """Resolve the workspace owner's user_id for credit billing (AC-B2-1).
+
+        The background pipeline is workspace-level and carries no auth context,
+        so micro-extraction used to bill ``user_id=None`` and every
+        credit_reserve came back BLOCKED. Raises before any LLM call when the
+        workspace has no resolvable owner (AC-B2-3) instead of degrading
+        silently per chunk.
+
+        Uses the caller's session when provided (request/campaign path) so the
+        lookup rides the same transaction; otherwise opens a short-lived one.
+        """
+        from app.db import Workspace
+        from app.db.base import async_session_maker
+
+        session = db_session or self.db
+        if session is not None:
+            owner_id = (
+                await session.execute(
+                    select(Workspace.user_id).where(Workspace.id == workspace_id)
+                )
+            ).scalar_one_or_none()
+        else:
+            async with async_session_maker() as owned_session:
+                owner_id = (
+                    await owned_session.execute(
+                        select(Workspace.user_id).where(Workspace.id == workspace_id)
+                    )
+                ).scalar_one_or_none()
+
+        if owner_id is None:
+            raise WorkspaceOwnerNotFound(
+                f"Workspace {workspace_id} has no resolvable owner user_id; "
+                "refusing to run micro-extraction with user_id=None"
+            )
+        return owner_id
+
     async def _score_and_enrich(
         self,
         leads: list[NormalizedLead],
         workspace_id: int,
         icp_criteria: ICPCriteria | None = None,
         intent_tags: list[str] | None = None,
+        db_session: AsyncSession | None = None,
     ) -> list[NormalizedLead]:
         """Apply the composite confidence gate and run micro-LLM fallback where needed."""
         high_confidence: list[NormalizedLead] = []
@@ -489,13 +534,16 @@ class LeadGenOrchestrator:
                 micro_candidates.append(lead)
 
         if micro_candidates:
+            owner_user_id = await self._resolve_workspace_owner_id(
+                workspace_id, db_session=db_session
+            )
             if self._micro_worker is None:
                 self._micro_worker = MicroExtractionWorker()
             try:
                 await self._micro_worker.micro_batch(
                     micro_candidates,
                     workspace_id=workspace_id,
-                    user_id=None,
+                    user_id=owner_user_id,
                 )
                 # Re-score with composite confidence after micro-extraction
                 for lead in micro_candidates:
@@ -526,6 +574,7 @@ class LeadGenOrchestrator:
         adapter_timeout_seconds: float = 12.0,
         limit: int = 50,
         campaign_spec: CampaignSpec | None = None,
+        db_session: AsyncSession | None = None,
     ) -> LeadGenOrchestratorResult:
         """
         Execute multi-source scraper searches concurrently with semaphore bounding,
@@ -656,6 +705,7 @@ class LeadGenOrchestrator:
             workspace_id=workspace_id,
             icp_criteria=icp_criteria,
             intent_tags=intent_tags,
+            db_session=db_session,
         )
 
         # Filter out leads that do not meet min_fit_score if specified
@@ -776,10 +826,15 @@ class LeadGenOrchestrator:
         session: AsyncSession,
         workspace_id: int,
         new_lead_ids: list[UUID],
-    ) -> None:
-        """Trigger round-robin assignment for newly persisted leads."""
+    ) -> dict[str, Any]:
+        """Trigger round-robin assignment for newly persisted leads.
+
+        Returns an assignment summary the caller must surface; a failure here
+        is reported (``assignment_status="failed"``) instead of being swallowed
+        so a route response never silently claims a successful assignment.
+        """
         if not new_lead_ids:
-            return
+            return {"assignment_status": "skipped", "total_assigned": 0}
 
         from app.services.lead_assignment_service import LeadAssignmentService
 
@@ -792,18 +847,28 @@ class LeadGenOrchestrator:
                 workspace_id=workspace_id,
                 lead_ids=new_lead_ids,
             )
-            logger.info(
-                "Auto-assigned %s of %s new leads in workspace %s",
-                result.total_assigned,
-                len(new_lead_ids),
-                workspace_id,
-            )
-        except Exception as exc:  # lead intelligence operation fallback
+        except Exception as exc:  # fail-visible: report, don't raise past persist
             logger.exception(
                 "Failed to auto-assign new leads for workspace %s: %s",
                 workspace_id,
                 exc,
             )
+            return {
+                "assignment_status": "failed",
+                "total_assigned": 0,
+                "error": str(exc),
+            }
+        logger.info(
+            "Auto-assigned %s of %s new leads in workspace %s",
+            result.total_assigned,
+            len(new_lead_ids),
+            workspace_id,
+        )
+        return {
+            "assignment_status": "assigned",
+            "total_assigned": result.total_assigned,
+            "unassigned_lead_ids": [str(u) for u in result.unassigned_lead_ids],
+        }
 
     async def execute_and_persist(
         self,
@@ -841,6 +906,7 @@ class LeadGenOrchestrator:
             table_id=effective_table_id,
             limit=limit,
             campaign_spec=campaign_spec,
+            db_session=session,
         )
         if not search_result.leads:
             return search_result
@@ -902,7 +968,7 @@ class LeadGenOrchestrator:
         search_result.total_deduplicated = len(search_result.leads)
 
         new_lead_ids = summary.get("accepted_lead_ids") or []
-        await self._assign_new_leads(session, workspace_id, new_lead_ids)
+        assignment = await self._assign_new_leads(session, workspace_id, new_lead_ids)
 
         # Update the search result with actual persistence counts.
         existing_summary = getattr(search_result, "deduplication_summary", None)
@@ -913,7 +979,16 @@ class LeadGenOrchestrator:
             "deduplicated_count": len(search_result.leads),
             "dnc_suppressed_count": summary.get("skipped_blacklisted_count", 0),
             "failed_count": summary.get("failed_count", 0),
+            # Fail-visible: a silent 200 with 0 assignments hid the Redis-less
+            # orchestrator bug (QA-REPRO-2026-12-02 bug 3) for weeks.
+            "assignment_status": assignment["assignment_status"],
+            "assigned_count": assignment["total_assigned"],
         }
+        if assignment["assignment_status"] == "failed":
+            search_result.degraded_sources = [
+                *search_result.degraded_sources,
+                "assignment_failed",
+            ]
         return search_result
 
     @staticmethod

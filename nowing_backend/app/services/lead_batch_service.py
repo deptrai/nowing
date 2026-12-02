@@ -55,7 +55,12 @@ def _prepare_lead_record(
     item: dict[str, Any],
     secret_key: str,
 ) -> dict[str, Any]:
-    """Return a lead dict with the existing stream-compatible ``value_hmac``."""
+    """Return a lead dict with the existing stream-compatible ``value_hmac``.
+
+    ``contact_name`` / ``title`` ride along for the verified_contacts step (they
+    are not Lead columns, so ``_build_batch_upsert_stmt`` filters them out) —
+    they carry the person behind the listing, which the contact row needs.
+    """
     company = item.get("company_name") or item.get("title") or "Doanh nghiệp"
     domain = normalize_domain(item.get("domain"))
     value_hmac = item.get("value_hmac") or generate_lead_hmac(
@@ -74,6 +79,8 @@ def _prepare_lead_record(
         "source": item.get("source", "batch_ingest"),
         "source_url": item.get("source_url"),
         "company_name": company,
+        "contact_name": item.get("contact_name"),
+        "title": item.get("title"),
         "domain": domain,
         "industry": item.get("industry"),
         "company_size": item.get("company_size"),
@@ -248,6 +255,35 @@ class LeadBatchService:
             if c["client_id"] not in valid_client_ids:
                 c["client_id"] = None
 
+    async def _upsert_contacts_isolated(
+        self,
+        session: AsyncSession,
+        contacts: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Upsert contacts one-by-one, each in its own savepoint.
+
+        Returns the contacts that failed (with row-level context for logging).
+        A single bad row can no longer abort the rest of the batch.
+        """
+        skipped: list[dict[str, Any]] = []
+        for contact in contacts:
+            stmt = _build_contacts_upsert_stmt([contact])
+            if stmt is None:
+                continue
+            try:
+                async with session.begin_nested():
+                    await session.execute(stmt)
+            except Exception as exc:  # row-level isolation: skip + log, keep batch
+                skipped.append(contact)
+                # No PII in logs: lead_id + value_hmac prefix + error type only.
+                logger.error(
+                    "verified_contact upsert skipped lead_id=%s value_hmac=%s: %s",
+                    contact.get("lead_id"),
+                    str(contact.get("value_hmac") or "")[:12],
+                    type(exc).__name__,
+                )
+        return skipped
+
     async def ingest_batch(
         self,
         session: AsyncSession,
@@ -345,12 +381,35 @@ class LeadBatchService:
             }
             contacts_to_insert.append(contact)
 
+        contacts_skipped: list[dict[str, Any]] = []
         if contacts_to_insert:
             await self._null_nonexistent_client_ids(session, contacts_to_insert)
 
             contact_upsert = _build_contacts_upsert_stmt(contacts_to_insert)
             if contact_upsert is not None:
-                await session.execute(contact_upsert)
+                # One over-length/invalid row must not kill the batch: try the
+                # bulk upsert once, and on failure retry row-by-row in nested
+                # savepoints so the bad rows are skipped + logged while the rest
+                # persist. The leads upsert above is untouched either way.
+                try:
+                    async with session.begin_nested():
+                        await session.execute(contact_upsert)
+                except Exception as bulk_exc:
+                    skipped = await self._upsert_contacts_isolated(
+                        session, contacts_to_insert
+                    )
+                    logger.warning(
+                        "verified_contacts bulk upsert failed for workspace %s "
+                        "(%s); retried per-row, skipped %d contact(s): %s",
+                        workspace_id,
+                        type(bulk_exc).__name__,
+                        len(skipped),
+                        bulk_exc,
+                    )
+                    contacts_skipped = skipped
+                else:
+                    contacts_skipped = []
+
 
         execution_time_ms = (time.monotonic() - started_at) * 1000
 
@@ -364,7 +423,11 @@ class LeadBatchService:
         return {
             "ingested_count": len(prepared) - len(blocked_hmacs),
             "skipped_blacklisted_count": len(blocked_hmacs),
-            "failed_count": 0,
+            "failed_count": len(contacts_skipped),
+            # ponytail: downstream consumers need to know which contacts were
+            # dropped (and why, at row level) without re-running the batch.
+            "contacts_skipped_count": len(contacts_skipped),
+            "skipped_contact_lead_ids": [str(c["lead_id"]) for c in contacts_skipped],
             "execution_time_ms": execution_time_ms,
             "lead_ids": list(hmac_to_id.values()),
             "lead_id_mapping": hmac_to_id,
