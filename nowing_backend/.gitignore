@@ -21,3 +21,4 @@ app/templates/_generated/
 /tests/unit/platforms/instagram/fixtures/profile.json
 /tests/unit/platforms/instagram/fixtures/tagged.json
 .env.local
+.seed_artifacts/
