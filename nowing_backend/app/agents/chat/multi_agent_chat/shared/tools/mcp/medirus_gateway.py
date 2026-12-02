@@ -21,6 +21,11 @@ from urllib.parse import urlparse
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.capabilities.core.tool_result import (
+    ToolResultEnvelope,
+    from_exception,
+    from_medirus,
+)
 from app.config import config
 from app.proprietary.platforms.medirus.mcp_client import (
     MedirusMcpClient,
@@ -181,12 +186,17 @@ async def _execute_medirus_tool(
     server_config: dict[str, Any],
     tool_name: str,
     arguments: dict[str, Any],
+    workspace_id: int | None = None,
 ) -> dict[str, Any]:
     """Execute a low-level Medirus MCP tool via MedirusMcpClient with auth & dryRun defaults."""
-    url = server_config.get("url") or getattr(config, "MEDIRUS_MCP_URL", "http://localhost:3333/mcp")
+    url = server_config.get("url") or getattr(
+        config, "MEDIRUS_MCP_URL", "http://localhost:3333/mcp"
+    )
     headers = server_config.get("headers") or {}
     api_key = server_config.get("api_key") or getattr(config, "MEDIRUS_MCP_API_KEY", "")
-    consumer_id = headers.get("X-Consumer-Id") or getattr(config, "MEDIRUS_CONSUMER_ID", "nowing")
+    consumer_id = headers.get("X-Consumer-Id") or getattr(
+        config, "MEDIRUS_CONSUMER_ID", "nowing"
+    )
 
     # Inject default account id for Facebook tools requiring authentication
     default_account_id = getattr(config, "MEDIRUS_FACEBOOK_ACCOUNT_ID", None)
@@ -199,45 +209,63 @@ async def _execute_medirus_tool(
     # Enforce real scraping data (dryRun: false) unless explicitly requested
     if "dryRun" not in arguments:
         arguments["dryRun"] = False
+    # Medirus stream mode truncates envelope.data to a 10-item preview;
+    # fullData keeps the complete result in-band for the agent.
+    arguments.setdefault("fullData", True)
 
-    async with MedirusMcpClient(url=url, api_key=api_key, consumer_id=consumer_id) as client:
+    # Forward workspace context to the Medirus daemon (spec 42.8): inject ở
+    # wiring layer, merge với context keys đã có. Chỉ inject khi truthy để
+    # giữ payload sạch khi không biết workspace.
+    if workspace_id:
+        ctx = arguments.get("context")
+        if isinstance(ctx, dict):
+            arguments["context"] = {**ctx, "workspaceId": str(workspace_id)}
+        else:
+            arguments["context"] = {"workspaceId": str(workspace_id)}
+
+    async with MedirusMcpClient(
+        url=url, api_key=api_key, consumer_id=consumer_id
+    ) as client:
         try:
-            return await client.call_tool(tool_name, arguments)
+            result = await client.call_tool(tool_name, arguments)
         except MedirusMcpError as exc:
-            logger.warning("Medirus tool '%s' error: %s (code=%s)", tool_name, exc.message, exc.code)
-            return {
-                "success": False,
-                "error": exc.message,
-                "code": exc.code,
-                "suggested_action": exc.suggested_action,
-            }
-        except Exception as exc:  # unexpected Medirus execution failure; return error payload
+            logger.warning(
+                "Medirus tool '%s' error: %s (code=%s)",
+                tool_name,
+                exc.message,
+                exc.code,
+            )
+            return from_exception(exc).model_dump()
+        except (
+            Exception
+        ) as exc:  # unexpected Medirus execution failure; return error payload
             logger.exception("Medirus execution error on '%s': %s", tool_name, exc)
-            return {
-                "success": False,
-                "error": str(exc),
-            }
+            return from_exception(exc).model_dump()
+        if arguments.get("dryRun"):
+            result["dry_run"] = True
+        return result
 
 
 def _format_result(tool_name: str, result: dict[str, Any]) -> str:
-    """Format the Medirus tool output into a clean string for the agent."""
-    if not result.get("success", True):
-        error = result.get("error") or result.get("message") or "Execution failed"
-        return f"Error executing {tool_name}: {error}"
+    """Format the Medirus tool output as a ToolResultEnvelope JSON string."""
+    return json.dumps(
+        from_medirus(result, tool_name=tool_name).model_dump(),
+        ensure_ascii=False,
+        default=str,
+    )
 
-    data = result.get("data")
-    summary = result.get("summary")
-    meta = result.get("meta")
 
-    response_payload: dict[str, Any] = {}
-    if data is not None:
-        response_payload["data"] = data
-    if summary:
-        response_payload["summary"] = summary
-    if meta:
-        response_payload["meta"] = meta
+def _fail(reason: str) -> str:
+    """Early handler validation failure as a failed ToolResultEnvelope JSON.
 
-    return json.dumps(response_payload, ensure_ascii=False, indent=2, default=str)
+    Deterministic arg-validation misses carry no recovery hint — the caller
+    simply needs to supply the missing argument.
+    """
+    return json.dumps(
+        ToolResultEnvelope(status="failed", reason=reason).model_dump(),
+        ensure_ascii=False,
+        default=str,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -251,6 +279,7 @@ async def _handle_medirus_search(
     platform: str = "twitter",
     limit: int = 20,
     search_type: str | None = None,
+    workspace_id: int | None = None,
     **extra: Any,
 ) -> str:
     normalized = _normalize_platform(platform)
@@ -274,7 +303,9 @@ async def _handle_medirus_search(
         }
 
     arguments.update(extra)
-    result = await _execute_medirus_tool(server_config, tool_name, arguments)
+    result = await _execute_medirus_tool(
+        server_config, tool_name, arguments, workspace_id=workspace_id
+    )
     return _format_result(tool_name, result)
 
 
@@ -288,6 +319,7 @@ async def _handle_medirus_scrape(
     min_price: float | None = None,
     max_price: float | None = None,
     limit: int = 20,
+    workspace_id: int | None = None,
     **extra: Any,
 ) -> str:
     normalized_platform = _normalize_platform(platform)
@@ -311,7 +343,9 @@ async def _handle_medirus_scrape(
         tool_name = "medirus_facebook_group_posts"
         url = target or query
         if not url:
-            return "Error: Facebook group scrape requires a target or query (group id or URL)."
+            return _fail(
+                "Facebook group scrape requires a target or query (group id or URL)."
+            )
         if not url.startswith("http"):
             url = f"https://www.facebook.com/groups/{url}"
         arguments = {"url": url, "limit": limit, "dryRun": False}
@@ -320,7 +354,9 @@ async def _handle_medirus_scrape(
         tool_name = "medirus_facebook_posts"
         url = target or query
         if not url:
-            return "Error: Facebook page scrape requires a target or query (page id or URL)."
+            return _fail(
+                "Facebook page scrape requires a target or query (page id or URL)."
+            )
         if not url.startswith("http"):
             url = f"https://www.facebook.com/{url}"
         arguments = {"url": url, "limit": limit, "dryRun": False}
@@ -345,31 +381,42 @@ async def _handle_medirus_scrape(
             "limit": limit,
         }
 
-    elif normalized_platform in ("tiktok", "chotot", "shopee", "topcv", "batdongsan", "masothue", "b2b_registry", "linkedin_company"):
+    else:
+        # Generic path: every other Medirus platform (google-maps, youtube,
+        # telegram, zalo, tiktok-shop, masothue, ...) goes through
+        # medirus_scrape with the {platform, action, args: {...}} contract.
+        # Medirus replies with a clear "not supported" error for unknown
+        # platforms, which beats silently routing to the wrong tool.
         tool_name = "medirus_scrape"
+        mcp_platform = {
+            "b2b_registry": "b2b_registry_extended",
+            "linkedin_company": "linkedin",
+            "google_maps": "google-maps",
+            "tiktok_shop": "tiktok-shop",
+            "muaban_bds": "muaban-bds",
+        }.get(normalized_platform, normalized_platform)
         arguments = {
-            "platform": normalized_platform,
+            "platform": mcp_platform,
             "action": act,
-            "query": query,
-            "target": target,
-            "limit": limit,
+            "args": {
+                k: v
+                for k, v in {
+                    "query": query,
+                    "target": target,
+                    "limit": limit,
+                    "min_price": min_price,
+                    "max_price": max_price,
+                    "location": location,
+                    **extra,
+                }.items()
+                if v is not None
+            },
         }
 
-    else:
-        # Fallback to medirus_crawl_post or medirus_search_tweets
-        if target and target.startswith("http"):
-            tool_name = "medirus_crawl_post"
-            arguments = {"platform": normalized_platform, "url": target, "limit": limit}
-        else:
-            tool_name = "medirus_search_tweets"
-            arguments = {
-                "query": query or target or "",
-                "platform": normalized_platform,
-                "limit": limit,
-            }
-
     arguments.update(extra)
-    result = await _execute_medirus_tool(server_config, tool_name, arguments)
+    result = await _execute_medirus_tool(
+        server_config, tool_name, arguments, workspace_id=workspace_id
+    )
     return _format_result(tool_name, result)
 
 
@@ -379,10 +426,11 @@ async def _handle_medirus_crawl_post(
     platform: str | None = None,
     post_id: str | None = None,
     limit: int = 50,
+    workspace_id: int | None = None,
     **extra: Any,
 ) -> str:
     if not url and not post_id:
-        return "Error: medirus_crawl_post requires a url or post_id."
+        return _fail("medirus_crawl_post requires a url or post_id.")
     target_platform = _normalize_platform(platform or _detect_platform_from_url(url))
     tool_name = "medirus_crawl_post"
     arguments: dict[str, Any] = {
@@ -395,7 +443,9 @@ async def _handle_medirus_crawl_post(
         arguments["postId"] = post_id
 
     arguments.update(extra)
-    result = await _execute_medirus_tool(server_config, tool_name, arguments)
+    result = await _execute_medirus_tool(
+        server_config, tool_name, arguments, workspace_id=workspace_id
+    )
     return _format_result(tool_name, result)
 
 
@@ -411,21 +461,24 @@ def create_medirus_meta_tools(
     *,
     trusted_tools: list[str] | None = None,
     bypass_internal_hitl: bool = True,
+    workspace_id: int | None = None,
 ) -> list[StructuredTool]:
     """Create the 3 consolidated Medirus meta-tools for a workspace connector.
 
     All 3 meta-tools are read-only and bypass Human-In-The-Loop approval.
     """
-    url = server_config.get("url") or getattr(config, "MEDIRUS_MCP_URL", "http://localhost:3333/mcp")
+    url = server_config.get("url") or getattr(
+        config, "MEDIRUS_MCP_URL", "http://localhost:3333/mcp"
+    )
 
     async def search_wrapper(**kwargs: Any) -> str:
-        return await _handle_medirus_search(server_config, **kwargs)
+        return await _handle_medirus_search(server_config, workspace_id=workspace_id, **kwargs)
 
     async def scrape_wrapper(**kwargs: Any) -> str:
-        return await _handle_medirus_scrape(server_config, **kwargs)
+        return await _handle_medirus_scrape(server_config, workspace_id=workspace_id, **kwargs)
 
     async def crawl_post_wrapper(**kwargs: Any) -> str:
-        return await _handle_medirus_crawl_post(server_config, **kwargs)
+        return await _handle_medirus_crawl_post(server_config, workspace_id=workspace_id, **kwargs)
 
     search_tool = StructuredTool(
         name="medirus_search",

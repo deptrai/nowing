@@ -30,6 +30,7 @@ inputDocuments:
   - "_bmad-output/planning-artifacts/architecture/architecture-Nowing-2026-09-13/ARCHITECTURE-SPINE.md (Epic 36 ADs)"
   - "_bmad-output/planning-artifacts/ux-spec-epic37-revenue-engine-mobile-responsive-2026-09-17.md (Epic 37 UX spec)"
   - "_bmad-output/planning-artifacts/MASTER-INTEGRATION-PLAN-TRINITY-2026-09-24.md (Epic 40 Trinity Master Integration)"
+  - "_bmad-output/planning-artifacts/ux-plan-agent-experience-improvements-2026-11-16.md (Epic 42 source — agent experience + lead pipeline hardening, v4 incl. §11 Invariants)"
 ---
 
 # Nowing - Epic Breakdown
@@ -5572,3 +5573,449 @@ So that dataset results flow into the same campaign/lead pipeline as every other
 - **No local discovery/enrichment** — SearchProviderChain, Medirus bounded channel, criteria verification, and enrichment all execute inside ChainLens; Nowing never re-scrapes webset entities.
 - **No Medirus bypass changes** — `MedirusMcpClient`/`adapter_v2.py` remain for non-websets scraping (Scraper Playground, outbound prospecting).
 - **No new billing model** — existing wallet soft-lock/debit and 1.5 credits/lead pricing apply; ChainLens-side `costDollars` is recorded as telemetry only, not billed twice.
+
+---
+
+## Epic 42: Agent Experience & Lead Pipeline Hardening `[new]`
+
+**Source:** `ux-plan-agent-experience-improvements-2026-11-16.md` v4 (§1–8 lanes + §11 Invariants). Nguồn gốc: 2 case study thực chiến — campaign trầm hương qua Pi session (14 bugs found/fixed) và Hermes daingan-ops (sys.path.insert bypass + 46 browser calls tìm leads page).
+
+**Lane key:** A = tool-result contract, B = external surface (REST/MCP/PAT), C = chat-turn resilience, D = IA/leads surface, E = gateway/ops internals.
+
+**Vấn đề:** Nowing hiển thị với agent external/internal và human operator như hệ thống "lỗi vô hình" — dryRun stub trông giống success, `data:[]` nhầm lẫn "không có lead" với "kênh chết", agent scrape xong không có đường persist, PAT/session auth không có seam cho external agent, turn dài 21 phút chết không partial output.
+
+**Mục tiêu:** mọi failure phải phân biệt `empty_result | failed | degraded` kèm lý do + recovery path; external agent có "cửa sau" đúng chuẩn (PAT + ingest REST/MCP); ingest funnel tập trung tại `LeadBatchService.ingest_batch` (AD-1); HITL/step-cap không giết turn.
+
+**Invariants áp dụng (§11):** AD-1 lead-write funnel (với AD-1b exception được chỉ định: auto-table get-or-create nằm TRONG `ingest_batch` — table-creation không phải lead-write), AD-2 PAT authz contract (scope + workspace match + attribution), AD-3 một ToolResultEnvelope xuyên boundary, AD-4 ingest contract (idempotency/validation/client_id/HMAC conflict), AD-6 repro-before-fix — áp dụng cho MỌI correctness bug được đặt tên trong epic (42.5, E1, E2), không chỉ 42.5.
+
+### Story 42.1: PAT-scoped REST batch ingest — verify & harden contract + document persistence guard
+
+**As an** external agent integrator (Hermes/dainganxanh-type),
+**I want** to push leads via `POST /api/v1/workspaces/{id}/leads/batch-ingest` authenticated by PAT scope `leads:write`, không cần session cookie,
+**So that** lead ingestion hoạt động cho non-browser consumers mà vẫn audit được attribution theo token (PDPD).
+
+**Acceptance Criteria:**
+- **Given** route + auth infra đã tồn tại (`app/routes/lead_batch_routes.py:118` với `RequirePermission(LEADS_WRITE)`; `get_auth_context` `app/users.py:336` đã resolve PAT qua `AuthContext.pat_auth`), **When** caller gửi PAT hợp lệ scope `leads:write` + header `Idempotency-Key` tới endpoint, **Then** request đi qua `LeadBatchService.ingest_batch` — verify end-to-end bằng test, KHÔNG build lại route (AD-2).
+- **And** PAT thiếu scope `leads:write` → 403 rõ ràng; PAT scoped workspace A nhưng path `workspace_id=B` → 403 (cross-workspace injection guard); behavior khi PAT principal không phải workspace member được nêu rõ trong contract.
+- **And** batch trộn degenerate + valid leads → **reject-all** `422 {status:'failed', rejected_indexes:[...], reason_map:{idx:reason}}` — policy explicit, không partial-drop lặng lẽ (AD-4).
+- **And** idempotency: `UNIQUE(client_id, value_hmac)` + `ON CONFLICT DO NOTHING` — verify constraint tồn tại, nếu chưa thì migration; re-push cùng batch không duplicate lead, không double-debit.
+- **And** mọi ingest qua PAT log `actor_pat_token_id` vào ledger để attribution.
+- **And** khi embed fails trong `commit_staged_filesystem_state` (doc-persist path), document row vẫn commit với `unindexed: true` flag + có reindex retry (`schedule_reindex` hoặc backfill job + counter) — không nằm unindexed mãi (A3).
+
+**Implementation notes:** Route + PAT resolution đã có sẵn trong code — công việc = verify allowlist/scope path, thêm workspace-match guard, formalize 422 batch-reject shape, verify UNIQUE constraint. Ước: **vừa**.
+
+### Story 42.2: ToolResultEnvelope — một result contract xuyên mọi boundary
+
+**As a** chat agent hoặc external agent consumer,
+**I want** mọi tool call trả `{status, reason, recovery_hint, items}` theo một schema duy nhất,
+**So that** không còn nhầm `data:[]` là "không có lead" với "kênh chết", và recovery hint trả credential/file/retest-command cụ thể (A1+A2).
+
+**Contract (normative):** `ToolResultEnvelope = {status: 'success'|'empty_result'|'failed'|'degraded'|'preview', reason: str|null, recovery_hint: str|null, items: list}` — `status` và `items` bắt buộc; `recovery_hint` sanitize + length-cap ≤500 chars (nội dung untrusted từ Medirus `suggestedAction`, forward verbatim nhưng đánh dấu untrusted).
+
+**Acceptance Criteria:**
+- **Given** new module `app/capabilities/core/tool_result.py` với `ToolResultEnvelope` + `from_medirus(result)` + `from_exception(exc)` + hint map (seed: MEDIRUS_4001, 4010, 4030, 5000) **kèm default branch** cho code ngoài seed (`hint_map.get(code, {status:'failed', recovery_hint:'generic: check logs, retry'})`), **When** `medirus_gateway._format_result`, `medirus_gateway.execute`, và executor returns chạy, **Then** tất cả đều emit envelope đúng contract trên.
+- **And** hint map map mỗi code → `{credential_needed, config_file, retest_command}` theo bảng A2 trong plan.
+- **And** `dryRun` stub KHÔNG BAO GIỜ trông giống success — envelope phân biệt `preview` vs `executed`.
+- **And** unit tests cover 4 seed codes + default branch + generic exception path.
+
+### Story 42.3: `GET /api/v1/scrapers/health` — aggregated channel status
+
+**As an** agent planning a scrape,
+**I want** một endpoint trả per-channel last-run status từ `runs` table aggregate,
+**So that** không phải probe từng kênh để biết cái nào chết — và endpoint KHÔNG live-probe lên kênh chết (cached aggregation only — binding, không deferred).
+
+**Acceptance Criteria:**
+- **Given** `runs` table (`app/models/scraper.py:104`) có `capability`, `status`, `error`, `duration_ms`, `created_at`, **When** `GET /api/v1/scrapers/health` được gọi, **Then** query `WHERE created_at >= now() - interval '24 hours'` + `GROUP BY capability` trả `{channel, last_status, last_error_code, last_seen_at, success_rate_24h}`.
+- **And** `success_rate_24h = attempts ? hits/attempts : null` — channel idle >24h không trả 0% giả; `last_seen_at` lấy run mới nhất all-time.
+- **And** endpoint chỉ đọc DB — không scrape, không ping channel.
+- **And** channel chưa từng chạy → `last_status: 'unknown'`, không error.
+- **And** authz: require workspace-scoped session hoặc PAT — filter `runs` theo `workspace_id` của caller, không leak cross-workspace.
+- **And** response < 200ms trên 10k runs (index `ix_runs_workspace_created` sẵn — verify query plan).
+
+### Story 42.4: `nowing_mcp` lead tools — `leads.ingest`, `tables.create`, `leads.list`, `credits.balance`
+
+**As an** external agent đi qua MCP,
+**I want** 4 tools mới trong `nowing_mcp/mcp_server/features/` expose lead operations hiện có,
+**So that** không phải `sys.path.insert` vào nowing_backend hay POST REST trực tiếp.
+
+**Acceptance Criteria:**
+- **Given** `leads.ingest` wraps `LeadBatchService.ingest_batch` (same AD-1 funnel, same validation), **When** agent call với leads payload, **Then** kết quả giống hệt REST ingest — kể cả dedupe, error shape, và actor attribution theo AD-4 (MCP auth principal map được về user/workspace và ghi vào ledger).
+- **And** `tables.create` → `WorkspaceTable` service; `leads.list` → query workspace leads với `limit = max(1, min(limit or 50, 200))` và `offset >= 0` (clamp chống unbounded query); `credits.balance` → chỉ trả balance của workspace caller được scope, workspace không wallet → `{status:'failed', reason:'no_wallet'}`.
+- **And** mỗi tool ≤ 40 dòng wrapper + registration trong MCP server tool list.
+- **And** auth: reuse MCP server's existing auth mechanism (không re-invent).
+
+### Story 42.5: HITL approve/reject → Gemini functionResponse mismatch fix
+
+**As a** user approve HOẶC reject một HITL tool call,
+**I want** turn tiếp tục bình thường sau quyết định,
+**So that** không còn `invalid Gemini function call history: functionResponse count N does not match pending functionCall count M` (C1).
+
+**Acceptance Criteria:**
+- **Given** checkpoint-state fixture (~52 messages, bắt được từ thread 2 production repro), **When** fixture replay qua HITL approve path, **Then** test log chứng minh root cause TRƯỚC khi fix (AD-6 — repro trước, fix sau).
+- **And** sau approve: checkpoint history không chứa duplicate `functionResponse` cho cùng pending `functionCall`; sau reject: pending call bị drop + emit `cancelled` `functionResponse` — cả hai path đều match count.
+- **And** regression test: approve → turn complete; reject → turn complete; không `chat_stream_error` trong log.
+
+### Story 42.6: Step-cap graceful degradation — partial synthesis thay vì `text=0`
+
+**As a** user gửi request dài,
+**I want** khi agent chạm step cap (run limit 80), turn vẫn kết thúc với partial answer + explicit notice,
+**So that** không mất toàn bộ tool-call results khi turn bị cắt (C3+C4).
+
+**Acceptance Criteria:**
+- **Given** agent đạt run limit (`ModelCallLimitMiddleware run_limit=80`, `app/agents/chat/multi_agent_chat/shared/middleware/resilience/model_call_limit.py:19`), **When** finalize chạy, **Then** force-synthesize: summarize tool results đã có, emit `partial: true` trong `status_marker` của finalize payload, text nêu rõ "đã xử lý N tool calls, chưa hoàn tất".
+- **And** force-synthesize lỗi/timeout → fallback notice-only partial (danh sách tool calls đã chạy) — không crash, user vẫn thấy output.
+- **And** cap hit với 0 tool result → text "no tool calls completed" + `partial: true` — không summarize empty set.
+- **And** `status_marker` được enumerate (allowed values + `partial` flag documented); consumer cũ phải ignore-unknown — verify FE/parser không vỡ.
+- **And** e2e: một turn cố ý vượt cap → UI hiển thị partial answer, không blank.
+
+### Story 42.7: IA fix — real `/dashboard/{id}/leads` route + service-level auto-table + empty state
+
+**As a** user (và agent navigate Nowing),
+**I want** `/dashboard/{id}/leads` là real route, leads từ mọi ingest path tự động có table, và empty state hướng dẫn,
+**So that** không còn 46 browser calls tìm leads page, không còn `table_id=NULL` orphan leads (D1+D2+D3).
+
+**Acceptance Criteria:**
+- **Given** `LeadBatchService.ingest_batch` (owner được chỉ định — AD-1b exception) khi `table_id` absent, **When** ingest chạy, **Then** get-or-create default `WorkspaceTable` keyed `client_id` với `UNIQUE(workspace_id, key)` + `ON CONFLICT DO NOTHING` rồi re-select — race-safe, 2 ingest đồng thời không tạo 2 tables.
+- **And** `table_id` có nhưng table đã bị xóa → recreate default + relink lead — orphan dangling cũng được cứu.
+- **And** FE route `/dashboard/{id}/leads` mount leads canvas (hiện chỉ có `new-chat?mode=leads`) + nav link.
+- **And** empty state hiển thị CTA "Chưa có lead — săn qua chat" với link.
+- **And** 109-lead orphan scenario không tái phát: lead từ REST/MCP/chat-tool đều có table; existing orphans được backfill một lần.
+
+### Story 42.8: Forward `context.workspaceId` qua medirus_gateway + dev quota flag
+
+**As a** Medirus stream consumer,
+**I want** `context.workspaceId` forward đúng từ gateway call,
+**So that** stream events không bị drop do `[StreamPublisher:MissingWorkspaceId]` (E2), và dev có `NOWING_DEV_BYPASS_QUOTA` flag cho local testing (E3).
+
+**Acceptance Criteria:**
+- **Given** `workspace_id` đi vào `create_medirus_meta_tools(deps)` qua tool-wiring layer, **When** trace xuống `_execute_medirus_tool`, **Then** mọi MCP call gửi `{context: {workspaceId: <id>}}` — nếu deps thiếu, fix ở tool-wiring (registry) chứ không patch trong call.
+- **And** `NOWING_DEV_BYPASS_QUOTA=1` chỉ honor khi `settings.is_self_hosted == true` **VÀ** không phải production profile — prod self-hosted vẫn bị chặn (`TokenQuotaService.credit_get_usage`); `DEBUG=true` KHÔNG tự động bypass.
+- **And** dev flag log warning khi active.
+- **And** `medirus-mcp.log` không còn `MissingWorkspaceId` warnings sau fix.
+
+### Epic 42 Non-Goals
+
+- No `CampaignSpec` supply-side implementation (epic 43 — §10 plan file chỉ là design đã sign-off).
+- No credential provisioning (FB cookie, YOUTUBE_API_KEY, Zalo/IG account, Shopee proxy, Telegram relay) — chỉ surface dạng actionable hints.
+- No Medirus daemon refactor (`mcp.sh` → `mcp_client.py` là job của repo dainganxanh).
+- No `_prepare_lead_record` contact_name drop ngoài phạm vi auto-table (đã note riêng).
+- No E1 memory-spike fix trong epic này — E1 là investigation lane chạy nền song song; fix chỉ commit sau khi py-spy/tracemalloc có data (vẫn tuân AD-6 repro-before-fix).
+- Deferred scope (không ràng buộc epic này): single lock rule, single credit authority (user vs workspace balance), config contract ports/env.
+
+## Epic 43: Two-Sided CampaignSpec — Supply Direction (stage Productized) `[new]`
+
+**Goal:** `CampaignSpec` chạy được hai chiều — `direction="supply"` (tôi cần tìm nhà cung cấp) cùng một engine/spec như `direction="demand"` hiện tại, đúng thiết kế §10 ux-plan. Phase này chỉ gồm spec + validation + routing + supply criteria + intake tối thiểu; pool matching + shared corpus là phase riêng (chặng 3 Platform).
+
+**Nguồn:** `ux-plan-agent-experience-improvements-2026-11-16.md` §10 (party-room v3, sign-off) + §11 invariants. Invariants áp dụng: **AD-1** (mọi lead write qua `ingest_batch`), **AD-4** (dedupe `(workspace_id, value_hmac)` giữ nguyên), **AD-5** (joint validation — binding trực tiếp 43.1), **AD-3** (envelope contract — chỉ tool boundary, không áp vào HTTP route).
+
+**Vertical evidence (user-confirmed 2026-11-17):** trầm hương không còn n=1 — vertical supply-map nhiều: BĐS (môi giới tìm chủ nhà), TMĐT (tìm nguồn hàng/nhà phân phối), rao vặt (mua tìm bán), tuyển dụng (employer tìm ứng viên — lưu ý B2C PDPD), mua sắm công (buyer tìm contractor). Gate §9 gỡ khỏi epic này. **Lưu ý phạm vi:** phase này supply routing chỉ phủ legal-entity path (masothue/registry/procurement) — vertical cá nhân (BĐS owner, rao vặt B2C) nằm sau, xem Non-Goals.
+
+**Code anchors đã verify (bmad-review 2026-11-17):** registry `_register_defaults` (`adapters/registry.py:74-108`) chỉ có: batdongsan, chotot, muaban_bds, job_market, vn_jobs, vietnamworks, **enterprise** (masothue bên trong, platform="masothue"), **muasamcong**, social, telegram, shopee, tiktok_shop, news, websets — **KHÔNG có adapter tên `masothue` hay `google-maps`/`Maps`** ("Maps" trong §10 là aspirational, chưa có code). `NormalizedLead` (`adapters/base.py:58-86`) KHÔNG có `rating`/`verified` — phase này thêm làm deliverable. `resolve_adapters_for_campaign` (`registry.py:680`) là wrapper riêng có fallback chain khác `_for_spec` — supply guard phải cover cả hai. `CampaignSpec` KHÔNG có `id` — campaign identity = `spec.name` (không unique, documented). Không có `campaigns`/`campaign_runs` table — mọi "persist" chỉ qua `extra_metadata` trên lead.
+
+### Story 43.1: CampaignSpec direction fields + AD-5 joint validation matrix
+
+**As a** developer,
+**I want** `CampaignSpec` có `direction`/`match_mode`/`supply_criteria`/`corpus_scope`/`visibility` với joint validation tại schema layer,
+**So that** tổ hợp vô nghĩa về semantics bị reject ngay ở `model_validate`, không trôi xuống runtime (AD-5).
+
+**Acceptance Criteria:**
+- **Given** `nowing_backend/app/lead_intelligence/campaign/schemas.py` `CampaignSpec`, **When** thêm 5 field `direction: Literal["demand","supply"]="demand"`, `match_mode: Literal["mine","pool","hybrid"]="mine"`, `supply_criteria: SupplyCriteria|None`, `corpus_scope: Literal["workspace","platform_b2b"]="workspace"`, `visibility: Literal["private","poolable"]="private"`, **Then** mọi spec demand-shaped hiện tại (payload thiếu field mới) vẫn parse qua `from_payload`/`model_validate` không lỗi (CampaignSpec không persisted — "backward" nghĩa là demand path không đổi hành vi).
+- **And** `SupplyCriteria{categories: list[str] (min_length=1), locations: list[str] (min_length=1), require_tax_id: bool=True, min_rating: float=0.0 (ge=0.0,le=5.0), require_verified: bool=False}` là nested model riêng.
+- **And** `model_validator(mode="after")` reject đầy đủ các ô (pin bằng bảng truth-table, mỗi ô = case parametrize riêng):
+  - `direction="supply"` + `supply_criteria=None` → 422.
+  - `direction="demand"` + `supply_criteria` set → 422 (vô nghĩa).
+  - `match_mode` `pool|hybrid` (mọi direction) → 422 trỏ platform phase.
+  - `corpus_scope="platform_b2b"` → 422 gated.
+  - `direction="supply"` + `categories` hoặc `locations` rỗng → 422.
+  - `direction="supply"` + `icp_criteria` non-default → 422 (demand-shaped field không trộn) — pin phép so sánh: `spec.icp_criteria != ICPCriteria()` (instance tương đương default, vd `ICPCriteria(target_categories=[], min_fit_score=0.0)` từ executor cũ, PHẢI pass).
+  - `direction="supply"` + `signal_triggers`/`intent_tags` non-empty → 422 (demand-shaped).
+  - `direction="supply"` + `target_sources` explicit → **cho phép** (user override routing; post-filter vẫn áp) — documented, có test.
+  - `direction="demand"` + supply fields khác (`visibility` khác "private" cũng hợp lệ — visibility là nhãn inert).
+- **And** `from_campaign_create_input`/`from_payload` không bị phá — FE payload cũ không gửi field mới vẫn pass.
+- **And** unit test matrix: mọi ô trong bảng + bounds `SupplyCriteria` (min_rating <0 / >5, categories=[], locations=[]) pin bằng `pytest.mark.parametrize` — không ô nào silently pass.
+- **Implementation notes:** validation tập trung `model_validator(mode="after")` trên `CampaignSpec`, không rải check ở routes/orchestrator. Ước: nhỏ.
+
+### Story 43.2: Direction-aware adapter resolution (`_for_spec` + `_for_campaign` + query builder)
+
+**As a** campaign engine,
+**I want** cả hai đường resolve adapters hiểu `spec.direction`,
+**So that** supply campaign route tới registry/procurement adapters thay vì comment-mining/demand channels — và không leak qua fallback chain nào.
+
+**Acceptance Criteria:**
+- **Given** `adapters/registry.py` `resolve_adapters_for_spec` (:139) và wrapper `resolve_adapters_for_campaign` (:680), **When** `spec.direction == "supply"`, **Then**:
+  - Adapter base thêm capability `supply_eligible: bool = False`; chỉ `enterprise` (masothue) + `muasamcong` set `True` trong phase này (decision: giữ muasamcong — tender notices bị `require_tax_id` default lọc ra khỏi corpus, documented trade-off).
+  - Nhánh supply trong `resolve_adapters_for_spec` **luôn trả kết quả** (không bao giờ fall-through sang demand heuristics/list-all): match `supply_eligible` adapters theo keyword `supply_criteria.categories`; không match → trả **toàn bộ supply_eligible** (enterprise + muasamcong).
+  - `resolve_adapters_for_campaign` propagate direction → nhánh supply skip ranking công thức icp (vert/location score demand-shaped); supply ordering = **thứ tự registration cố định** (`list(self._adapters)` filtered `supply_eligible` — KHÔNG đọc `priority` đã bị demand run mutate, ordering deterministic giữa các run) — và KHÔNG mutate `priority`/`lead_quota` trên shared adapter instances trong nhánh supply.
+  - Query synthesis cho supply phải vá **cả hai** seam (pin):
+    1. `_build_query_for_adapter` (planner — chỉ dùng cho preflight `/campaigns/plan`): `direction="supply"` build từ `spec.query` hoặc `supply_criteria.categories + locations`; không đọc `icp_criteria` (đã reject ở 43.1).
+    2. `effective_query` trong `execute_multi_source_lead_gen` (`lead_gen_orchestrator.py:546` — đường execute thật, route `/run` truyền `query=""`): khi `direction="supply"` và `spec.query` rỗng → synthesize `categories + locations` ngay tại orchestrator (không nên masothue/muasamcong chạy query rỗng → 0 leads).
+  - Đọc `direction` phải handle cả dict spec (duck-typing wrapper nhận `dict`): `spec.get("direction") if isinstance(spec, dict) else getattr(spec, "direction", "demand")` — pin test chỉ truyền object hoặc cả hai.
+  - Các icp pre-filter nào chạy trên đường orchestrator phải no-op khi supply (post-filter supply xử lý riêng — story 43.3).
+- **And** `direction="demand"` → resolution y hệt hiện tại (bit-for-bit — regression test pin expected adapter set cho các ICP fixture cũ, cả wrapper).
+- **And** explicit `target_sources` vẫn thắng mọi auto-resolution ở cả hai direction (documented escape hatch).
+- **And** supply resolution không bao giờ trả demand adapters (batdongsan/chotot/shopee/social/telegram/news/websets/job_market/vn_jobs/vietnamworks/muaban_bds) — fail-closed, có test pin "query vô nghĩa vẫn chỉ trả supply_eligible".
+- **Implementation notes:** thêm nhánh direction ở đầu `_for_spec` + propagate qua `_for_campaign`; KHÔNG refactor hàm. Ước: vừa.
+
+### Story 43.3: Post-filter supply tại persist seam + NormalizedLead `rating`/`verified`
+
+**As a** campaign engine,
+**I want** supply criteria filter chạy trên leads ngay trước `ingest_batch` (đường execute thật, không phải preview planner),
+**So that** `require_tax_id`/`min_rating`/`require_verified` lọc được kết quả thật và counter filter observable được.
+
+**Acceptance Criteria:**
+- **Given** execution path `execute_and_persist`/`execute_multi_source_lead_gen` trong `lead_gen_orchestrator.py` (nơi build `lead_dicts` trước `ingest_batch` — KHÔNG phải `LeadGenPlanner`/preflight preview), **When** `direction="supply"`, **Then** post-filter chạy tại seam đó:
+  - `require_tax_id=True` → drop lead thiếu `tax_id` (counter `filtered_no_tax_id`).
+  - `min_rating>0` → drop khi `lead.rating` có giá trị và < min; `rating is None` → giữ lại + counter `unrated_kept` (field mới — mặc định adapters không trả).
+  - `require_verified=True` → chỉ giữ `verified is True` (None → drop, strict).
+  - Sparse-identity guard: supply lead phải có `company_name` hoặc `tax_id`, thiếu cả hai → drop (`filtered_sparse_identity` — ngăn merge rác vào HMAC fallback "Doanh nghiệp").
+  - `outside_locations` guard: lead không match `supply_criteria.locations` → drop (`filtered_outside_locations`) — tái dùng `evaluate_hierarchical_location_match` trên `lead.city`/`address` (nhất quán với form 43.5 bắt buộc locations; masothue/muasamcong không tự lọc).
+- **And** `NormalizedLead` (`adapters/base.py`) được mở rộng `rating: float|None = None` + `verified: bool|None = None` (deliverable của story này — không phải aspirational); `enterprise` adapter set `verified=True` khi record từ registry masothue; adapter khác có thể để None.
+- **And** counters filter đậu trong `LeadGenOrchestratorResult`/result meta (implementer pin field chính xác — observability, không nuốt leads âm thầm).
+- **And** demand path không chạy post-filter này (guard `direction=="supply"`).
+- **Implementation notes:** một chỗ filter duy nhất tại persist seam; không rải vào adapters. Ước: vừa.
+
+### Story 43.4: Lead role + visibility tagging cho supply campaign
+
+**As a** downstream consumer (CRM/automations/outbound),
+**I want** leads sinh từ supply campaign mang role `supplier` + visibility label có thể trace về campaign,
+**So that** không nhầm supplier với buyer khi chạy outbound/dedup sau này.
+
+**Acceptance Criteria:**
+- **Given** supply campaign ingest qua `LeadBatchService.ingest_batch` (AD-1 funnel), **When** leads persist, **Then** `extra_metadata` mang `{"campaign_direction":"supply","lead_role":"supplier","campaign_key":<spec.name>,"visibility":<spec.visibility>}` — `campaign_key` pin = `spec.name` (không unique — documented; 2 campaign trùng tên share lineage, accepted).
+- **And** `client_id` semantics không đổi (AD-4) — role không encode vào client_id.
+- **And** demand campaign không ghi `lead_role` (diff tối thiểu).
+- **And** `visibility="poolable"` được ghi làm declaration label trên `extra_metadata` — KHÔNG gây side-effect (test pin: poolable ≠ private ở storage, nhưng không corpus nào nhận).
+- **And** accepted limitations ghi vào spec/docstring: (a) role tag là single-key last-write-wins — cùng entity qua campaign supply lẫn demand → role của lần ingest sau thắng (junction `campaign_leads(role)` deferred); (b) dedupe key `(workspace_id, value_hmac)` không chứa `tax_id` — hai pháp nhân trùng tên khác MST vẫn merge một row (mitigated: `require_tax_id` giữ tax_id của entity merge, accepted).
+- **Implementation notes:** tag tại điểm orchestrator gọi ingest — không sửa `ingest_batch`. Junction table `campaign_leads(role)` ghi deferred-work. Ước: nhỏ.
+
+### Story 43.5: FE intake "Tìm nhà cung cấp" + wire contract direction
+
+**As a** buyer-side user,
+**I want** form intake tối thiểu (cần gì / ở đâu / yêu cầu chất lượng),
+**So that** tôi submit supply campaign mà không cần hiểu toàn bộ spec (§10: UI chỉ map subset).
+
+**Acceptance Criteria:**
+- **Given** campaign create flow hiện có (`from_campaign_create_input` seam), **When** thêm lựa chọn "Tìm nhà cung cấp" (supply), **Then**:
+  - **Wire contract (pin):** payload chứa `direction: "supply"` + `supply_criteria: {categories, locations, min_rating, require_tax_id, require_verified}` ở **top-level** của campaign create input; `from_campaign_create_input`/`from_payload` được mở rộng đọc đúng key (dispatch: có `direction`/`supply_criteria` → nhánh supply; thiếu → demand như cũ).
+  - Form hỏi: `categories` (multi-select/text), `locations`, free-text `query` (optional — feed `spec.query`), `min_rating`, `require_tax_id` (default on + ghi chú "áp dụng khi tìm pháp nhân có MST"), `require_verified`.
+  - `from_campaign_create_input` nhánh supply derive `location_profile` từ `supply_criteria.locations[0]` (province đầu tiên) — giữ preflight coverage + location telemetry có nghĩa (không để `None` → mọi adapter hiện 0.6 nationwide).
+  - Validation client-side khớp server (categories/locations không rỗng khi supply → hiển thị lỗi thay vì 422 thô).
+- **And** demand flow hiện tại không đổi UI/UX.
+- **And** sau submit: user thấy pre-flight `CampaignPlanResponse` (sources route supply-side) trước khi launch — cùng flow demand.
+- **And** i18n vi/en đầy đủ.
+- **Implementation notes:** reuse campaign create screens hiện có — thêm mode selector + subset fields, không build trang riêng. Ước: vừa.
+
+### Story 43.6: E2E supply campaign — enterprise/masothue path thật
+
+**As a** QA,
+**I want** chạy supply campaign thật end-to-end trên dev,
+**So that** chứng minh spec→routing→filters→persist→role-tag xuyên suốt (không chỉ unit).
+
+**Acceptance Criteria:**
+- **Given** dev stack + PAT/session auth, **When** submit `CampaignSpec{direction:"supply", supply_criteria:{categories:["nhà phân phối"], locations:["Khánh Hòa"], require_tax_id:true}}` (vertical legal-entity — KHÔNG dùng BĐS vì cá nhân không có MST), **Then** supply adapters resolve = `supply_eligible` set (enterprise + muasamcong — KHÔNG batdongsan/chotot/Maps), leads persist qua `ingest_batch` với auto-table + `extra_metadata.lead_role="supplier"` + `campaign_key`.
+- **And** `require_tax_id` filter chứng minh: leads thiếu MST bị drop (counter `filtered_no_tax_id` trong result).
+- **And** demand campaign regression: chạy lại campaign demand cũ → adapter set + outcome không đổi (không silent break).
+- **And** joint-validation e2e: POST spec `match_mode="pool"` → 422; `direction="supply"` thiếu `supply_criteria` → 422 — không chạm orchestrator.
+- **And** PAT path verify (`leads:write` scope — AI-42.4 unified seam).
+- **Implementation notes:** Ước: vừa. (Runtime smoke trên dev trước khi close story, như e2e epic 42.)
+
+### Epic 43 Non-Goals
+
+- No `match_mode="pool"`/`hybrid` matching engine + no `corpus_scope="platform_b2b"` thực thi — gated platform phase (schema reject ở 43.1).
+- No `campaign_leads` junction table, no `campaign_runs`/`campaigns` table — role/visibility sống trong `extra_metadata` (documented deviation).
+- **No rate-limit/abuse guard supply** — bị cắt khỏi epic (user decision 2026-11-17): không có durable counter store nào tồn tại, fake counter tệ hơn không có. Defer đến khi có `campaign_runs` store (story riêng, platform phase).
+- No buyer-intake đầy đủ (match queue, SLA auto-refund flow) — chỉ intake form tối thiểu.
+- No Maps/Google-Maps adapter — adapter này chưa tồn tại trong code; "Maps" trong §10 là aspirational. Supply MVP = `enterprise` (masothue) + `muasamcong` (user decision: giữ cả hai, tender-noise được `require_tax_id` lọc).
+- No BĐS/rao-vặt/B2C supply routing — vertical cá nhân không có MST, cần design riêng (shared-adapter map) — phase sau.
+- No credential provisioning mới cho supply sources (dùng creds hiện có).
+- No demand-side behavior change — demand path phải bit-for-bit regression-safe.
+- Deferred (không ràng buộc epic này): PDPD consent pipeline cho comment-mining cá nhân, dedupe key chứa `tax_id` (blast radius AD-4 — accepted limitation 43.4), role-array cho entity dual-role.
+
+## Epic 44: Lead Campaign Persistence — `lead_campaigns`/`campaign_runs`/`campaign_leads` (stage Productized → cầu nối Platform) `[skeleton — tech review + analyst pass 2026-11-18]`
+
+**Goal:** Campaign trở thành durable first-class entity thay vì free-text `spec.name` — mọi launch/persist run được record vào `campaign_runs`, mọi lead attach campaign qua junction `campaign_leads(role)`, identity sống sót qua rename. Đây là unblock cho rate-limit/abuse guard (đã cắt khỏi Epic 43 vì thiếu durable counter store), recurring schedule (ScheduleConfig đang inert), per-run usage accounting, và match queue ở Platform phase.
+
+**Nguồn:** `ux-plan-agent-experience-improvements-2026-11-16.md` §10-11 (Productized → Platform); Epic 43 non-goals hứa "junction `campaign_leads(role)` deferred" + "rate-limit guard defer đến khi có `campaign_runs` store"; retro-43 action items AI-43.3/AI-43.5. Invariants: **AD-1** (mọi lead write qua `ingest_batch` — junction insert xảy ra SAU ingest, không bypass), **AD-4** (dedupe key giữ nguyên).
+
+**Decision đã pin (skeleton, sau review):**
+- **Tên table** = `lead_campaigns` (KHÔNG `campaigns`) vì `webset_campaigns` đã chiếm namespace (`app/models/webset_campaign.py:15` — ChainLens, unrelated).
+- **RLS (corrected — review F0):** `leads` ĐÃ có `ENABLE + FORCE ROW LEVEL SECURITY` từ migration 221 (tenant policy + lead-visibility policy cho multi-seat, `_create_lead_rls` :349-372) — KHÔNG phải "app-level only". → 3 tables mới BẬT tenant RLS (workspace policy, cùng pattern `_create_lead_rls`); `campaign_leads` KHÔNG replicate lead-visibility policy (membership là workspace-level metadata — documented deviation, review trong 44.1).
+- **PAT:** reuse `leads:read`/`leads:write` — không thêm `campaign:*` scope (Permission enum `app/db/enums.py:393-398` giữ nguyên).
+- **Opt-in bookkeeping (review F4/F10):** `execute_and_persist` có 3 callers ngoài campaign route (`orchestrator_tool.py:191`, `executor.py:86` — agent paths tự build `CampaignSpec('sales-copilot-{ws}')` với intent default BUY → spec luôn non-None). Bookkeeping CHỈ chạy khi caller truyền `campaign_run_id`/`campaign_ref` explicit — agent/ad-hoc paths không truyền → không tạo row, không ăn quota. KHÔNG suy ra từ spec.name.
+- **Single run-creation seam (review F8):** một hàm `open_campaign_run(campaign_id, trigger)` duy nhất INSERT `campaign_runs` — route `/execute`, `/launch`, async task, scheduler đều đi qua nó; `execute_and_persist` NHẬN `campaign_run_id` (không tự insert khi đã có) → không double-run.
+- **Serialization (review F1):** `spec_snapshot` = `spec.model_dump(mode="json")` — CampaignSpec chứa `user_id: UUID` (:164), `ScheduleConfig.start_at/end_at: datetime` (:33-35), `metadata: dict[str,Any]` (:203) → python-mode dump crash JSONB.
+- **Identity uniqueness (review F2):** `lead_campaigns` `UniqueConstraint(workspace_id, name, direction)` + get-or-create = `INSERT ON CONFLICT DO NOTHING` + re-SELECT (convention `uq_leads_workspace_value_hmac` leads/main.py:46-50) — race 2 request không duplicate.
+- **Lock scheme:** `hashtext` theo workspace_limits pattern (`workspace_limits/service.py:112`) — scheme mới documented, KHÔNG reuse 4+ key-space billing đang共存.
+- **Implicit campaign lifecycle (analyst G1):** campaign tạo ngầm qua `/execute` (không qua `POST /campaigns`) lifecycle giống explicit — `'running'` khi run active → `'completed'` khi run xong; KHÔNG thêm giá trị enum mới (khớp FE `campaignStatusSchema` 1:1).
+- **Implicit campaigns = tồn tại nhưng ẩn (party, user-approved):** `lead_campaigns.source` enum `('created'|'execute'|'api')` — `'created'` = `POST /campaigns`, `'execute'` = get-or-create ngầm qua `/execute` (UI), `'api'` = ngầm qua PAT/machine caller. List endpoint mặc định `WHERE source != 'execute'`... chính xác: default chỉ `'created'`; `?include_implicit=true` expose `'execute'`/`'api'` — FE toggle "xem auto-runs". Bookkeeping vẫn tồn tại cho dedupe/quota/reporting — chỉ hiển thị ẩn.
+- **Quota-skip không im lặng (party Murat↔Mary):** scheduled skip vì quota KHÔNG tạo run row hư — `lead_campaigns.skipped_by_quota int default 0` counter++ mỗi lần skip (observable, không phình `campaign_runs`).
+- **Concurrent-run guard (architect A3):** advisory lock trong `open_campaign_run` cover luôn chống 2 run `running` đồng thời cho 1 campaign — đã có run `running` → 409 (route) / skip + counter (scheduled); v1 REJECT, không queue.
+- **Service placement (architect):** `app/lead_intelligence/services/campaign_service.py` — co-locate với `lead_gen_orchestrator.py`, domain campaign gom một module; orchestrator (1159 dòng, god-class watch retro-43) chỉ nhận thin hooks, bookkeeping logic sống ở service.
+- **`next_run_at` materialized (architect A2):** `lead_campaigns` có cột `next_run_at timestamptz nullable` — computed khi set schedule + sau mỗi run → scheduler tick chỉ `WHERE next_run_at <= now()` (indexable, KHÔNG parse `ScheduleConfig.frequency/cron_expression` trong scan).
+- **Async-celery + RLS trap (architect A4):** `launch_campaign_run` task BẮT BUỘC pattern `auto_refund_lead_task` (`phone_waterfall_worker.py:84-115`): `run_async_celery_task` + `async_session_maker` riêng + `set_request_tenant_context(workspace_id=...)` — thiếu context thì tenant RLS mới (3 bảng) chặn insert. Task KHÔNG chung `LEAD_SCRAPERS_QUEUE` và KHÔNG `time_limit=120` (dev D6 — full campaign execute vượt xa); queue + limit pin trong spec-44-2.
+- **Model/enum placement (dev D1/D2):** models tại `app/models/leads/campaign.py` (composite FK→`leads` cùng package); enums `CampaignStatus`/`CampaignRunStatus`/`CampaignTrigger` trong `app/db/enums.py` (convention `Permission` :393); `campaign_leads.role` = `'buyer'`/`'supplier'` khớp y giá trị `lead_role` tag 43.4 ghi ở `lead_gen_orchestrator.py:962-994`.
+- **Snapshot per-run (dev D4):** `spec_snapshot` sống trên `campaign_runs` (immutable per-run record) — KHÔNG trên `lead_campaigns`; campaign chỉ giữ `input_payload` + schedule denormalized. Kill staleness question.
+- **Schedule denormalized (dev D8):** `lead_campaigns` += `schedule_frequency`/`schedule_cron`/`max_runs` scalar columns — `next_run_at` compute từ scalar, không đào JSONB.
+- **async+persist combo (dev D7):** `?async=true` implies `persist=true`; `async=true&persist=false` → 422 explicit.
+
+**DoD epic-level (analyst G3):** (a) 6 FE dead calls → 0 lỗi 404; (b) mọi persist path campaign-managed có `campaign_runs` row đúng status/stats; (c) `campaign_leads.role` là reader đầu tiên đọc được role từ junction thay vì đào `extra_metadata` JSONB — tag 43.4 từ write-only thành dữ liệu queryable.
+
+**Code anchors đã verify (anchor-verify + review 2026-11-18):** `ingest_batch` KHÔNG nhận campaign_id; trả `accepted_lead_ids` + `lead_id_mapping` (`lead_batch_service.py:~533-544`) — junction dùng `accepted_lead_ids` làm nguồn id DUY NHẤT (lead_ids chứa cả rejected/degenerate hmac). Lead PK composite `(id, workspace_id)` → composite FK (precedent `leads/signals.py:67`). Alembic NHIỀU HEADS (mainline '250' + nhánh cũ 39/51/69/71/89/18/07582243b847) — BẮT BUỘC `alembic heads` trước migration. Supply tags 1 write site `lead_gen_orchestrator.py:962-994`; `lead_role='supplier'` zero readers. `LeadGenOrchestratorResult` (orchestrator.py:74-92) không có campaign identity field. FE `leads-api.service.ts:151-235` + `use-campaign-builder.ts:484-490` gọi 6 endpoints đang 404/dead. FE `campaignStatusSchema` = `draft|scheduled|running|paused|completed|failed` (`campaign.types.ts:4-11`) + `campaignSchema` đòi `icp_config`/`source_budget_config`/`launch_config` (shape CampaignCreateInput, `sources` min 1) — KHÁC CampaignSpec shape → cần `input_payload` + response mapper. `ScheduleConfig` (schemas.py:24-36) + `spec.metadata['launch_config']` zero consumers. Campaign path HOÀN TOÀN unbilled (review F9): `LEADS_MULTI_SOURCE_GEN` `billing_unit=None` (definition.py:20), `charge_capability` return 0, 0 callers trong lead_intelligence → `cost_micros` chỉ đếm được từ TokenUsage tagged run_id, không có charge door (chi tiết 44.4). Celery sẵn (`run_platform_scrape_task.apply_async` orchestrator.py:212; meta-scheduler `check_periodic_schedules` celery_app.py:348-356). `auto_refund_lead_task` dead task (phone_waterfall_worker.py:84). Transaction boundary (review F3): `ingest_batch`/`execute_and_persist`/`campaign_routes` đều KHÔNG commit — junction fail-open phải dùng `session.begin_nested()` SAVEPOINT, không swallow raw exception (aborted tx poison mọi query sau).
+
+### Story 44.1: Schema + opt-in campaign identity binding — tables, run seam, junction end-to-end
+
+**As a** platform engineer,
+**I want** 3 tables campaign + một run-creation seam duy nhất + orchestrator attach khi được gọi đúng cờ,
+**So that** campaign identity sống trong table durable — và agent/ad-hoc paths không bị pollute.
+
+**Acceptance Criteria:**
+- **Given** chưa có table nào, **When** tạo, **Then**:
+  - `lead_campaigns` {id UUID PK, workspace_id FK→workspaces.id CASCADE, name, direction, status str default `'draft'` — **enum khớp FE `campaignStatusSchema` 1:1** {draft, scheduled, running, paused, completed, failed, archived} (review F6 — không mapping), `input_payload` JSONB nullable (raw FE payload khi create qua FE — response mapper dùng, review F7), `schedule_frequency`/`schedule_cron`/`max_runs` scalar nullable (dev D8 — denormalized, `next_run_at` compute từ đây), `next_run_at timestamptz nullable` (architect A2 — materialized schedule, scheduler đọc thẳng), `source` enum `('created'|'execute'|'api')` default `'created'` (party — implicit marker, list ẩn mặc định), `skipped_by_quota` int default 0 (party — quota-skip observable), created_by, TimestampMixin} + **`UniqueConstraint(workspace_id, name, direction)`**.
+  - `campaign_runs` {id UUID PK, campaign_id FK CASCADE, workspace_id FK, status('queued'|'running'|'succeeded'|'failed'), trigger('manual'|'scheduled'|'api'), `spec_snapshot` JSONB = `model_dump(mode="json")` (dev D4 — per-run immutable record, campaign không giữ snapshot), started_at/finished_at, stats JSONB, cost_micros bigint nullable, error nullable}.
+  - `campaign_leads` {campaign_id FK, run_id FK, lead_id, workspace_id, role, created_at} — composite FK `(lead_id, workspace_id)`→`leads(id, workspace_id)` + `UniqueConstraint(campaign_id, lead_id)` (run_id ghi run đầu tiên attach — pin trong migration comment).
+  - Tenant RLS BẬT trên cả 3 (workspace policy, predicate copy từ migration 221 `_create_lead_rls` :349-372 — helper sống TRONG migration file đó, viết inline `CREATE POLICY ... USING (workspace_id = current_setting('app.workspace_id')::int)`; dev check setting name thật trong 221 — dev D5); `campaign_leads` không lead-visibility policy (deviation documented).
+  - Index: `campaign_runs(workspace_id,campaign_id,created_at)`, `campaign_leads(campaign_id)`, `campaign_leads(lead_id,workspace_id)`, `lead_campaigns(workspace_id,status)`, `lead_campaigns(workspace_id,source)`. `alembic heads` trước, chain off mainline head; upgrade+downgrade sạch.
+- **And** `open_campaign_run(campaign_id, trigger, session)` là SEAM DUY NHẤT insert `campaign_runs` — sống trong `app/lead_intelligence/services/campaign_service.py` (architect placement); mọi path khác gọi nó.
+- **And** `execute_and_persist` += optional params `campaign: LeadCampaign|None` + `campaign_run_id` (opt-in — review F4/F10): chỉ khi `campaign` truyền vào mới get-or-create (ON CONFLICT DO NOTHING + re-SELECT), mở run qua `open_campaign_run` nếu `campaign_run_id` chưa có, và post-ingest insert `campaign_leads` từ **`accepted_lead_ids`** (nguồn id duy nhất — review F5) với role theo direction. **Contained** (architect A1): orchestrator chỉ gọi 1 hook `campaign_service.persist_campaign_bookkeeping(...)` — không inline logic, god-class không phình thêm. Agent callers (orchestrator_tool/executor) không truyền → behavior y hệt hôm nay, spec=None không crash.
+- **And** transaction boundary pin (review F3 + architect A5): junction insert bọc `session.begin_nested()` (SAVEPOINT) — fail-open thật: junction raise → nhả SAVEPOINT, log, ingest vẫn commit được; bookkeeping KHÔNG chia abort-state với ingest. **T0 blocker cho spec-44-1** (party Murat — nếu không ai commit thật thì đây là latent prod bug, không chỉ spec question): convention repo = explicit commit ở caller (batch-ingest route có `_commit_or_recover_duplicate`-style commit, `lead_clipper_routes.py:368`; `radar.py:567`) nhưng `/campaigns/execute` grep `commit` = 0 → **task T0 của spec-44-1 = trace commit point thật qua toàn bộ call chain (kể cả inner helpers của `ingest_batch` — grep 3-file trước đây có thể miss delegate) và pin trong story spec trước khi code; nếu phát hiện leads không commit → fix kèm trong 44.1.**
+- **And** dual-write extra_metadata tags (43.4) + `campaign_id` giữ nguyên; `LeadGenOrchestratorResult` += `campaign_id`/`campaign_run_id`; `persist=false` preview không tạo row nào.
+- **Implementation notes:** Ước: lớn — schema + seam + opt-in binding một story vì tách ra schema không có writer.
+
+### Story 44.2: Campaign CRUD + launch flow + async run task
+
+**As a** FE user,
+**I want** backend trả lời đúng các endpoint FE đang gọi và launch chạy async,
+**So that** list/detail/pause/launch hoạt động thay vì 404, launch không block request chờ scrape.
+
+**Acceptance Criteria:**
+- **Given** FE dead calls `leads-api.service.ts:151-235` + `use-campaign-builder.ts:484-490`, **When** implement, **Then**:
+  - `GET /{workspace_id}/campaigns` list (paged, filter status theo **FE enum**; **default chỉ `source='created'`** — `?include_implicit=true` expose `'execute'`/`'api'` cho FE toggle "xem auto-runs", party pin) + `GET .../{campaign_id}` detail + `GET .../{campaign_id}/runs` — `LEADS_READ`. Route ordering pin: `/presets` register TRƯỚC `/{campaign_id}` (FastAPI path precedence — review F6 liên quan).
+  - `POST /{workspace_id}/campaigns` create (reuse `CampaignSpec.from_payload`; lưu `input_payload` raw + `spec_snapshot`) trả **full Campaign theo `campaignSchema`** (review F7 — mapper: ưu tiên `input_payload`, fallback reconstruct từ spec_snapshot; FE dùng `created.id`/`created.name` ngay — pin wire test conformance với `campaign.types.ts:45-56`, `sources` min 1). Trùng `(workspace_id, name, direction)` → **409 + message thân thiện** (analyst G2 — không để 500).
+  - `PATCH .../{campaign_id}` name/status — `LEADS_WRITE`.
+  - `POST .../{campaign_id}/launch` → `open_campaign_run(campaign_id,'api')` → `launch_campaign_run.apply_async(run_id)` → response khớp FE `launchCampaign` expectation (verify contract trong story spec — finding về 202 bị REJECTED nên FE chấp nhận run-shape, pin chính xác shape); paused → 409.
+  - `launch_campaign_run` celery task — **pinned pattern** `auto_refund_lead_task` (`phone_waterfall_worker.py:84-115`, architect A4): `run_async_celery_task` wrap async body + `async_session_maker` riêng + `set_request_tenant_context(workspace_id)` (BẮT BUỘC — tenant RLS mới) → gọi `execute_and_persist(..., campaign=campaign, campaign_run_id=run_id)` — KHÔNG tự insert run thứ hai (review F8); update status/stats/finished_at + `next_run_at` recompute (nếu scheduled).
+  - `/campaigns/execute` sync giữ nguyên + `?async=true` → cùng task path (open_campaign_run → apply_async → run_id); **`async=true&persist=false` → 422** (dev D7 — async implies persist); `handleSaveCampaign→createCampaign+launchCampaign` = launch flow chính thức.
+- **And** PAT `leads:read`/`leads:write`; `check_workspace_access` unified seam; response = backend source-of-truth, FE sửa theo nếu lệch.
+- **Implementation notes:** Ước: lớn. Không build trang list UI mới.
+
+### Story 44.3: Recurring scheduler + rate-limit/abuse guard trên `open_campaign_run`
+
+**As a** platform owner,
+**I want** `schedule` chạy định kỳ thật + quota chặn scrape bạo lực tại một door duy nhất,
+**So that** ScheduleConfig có consumer đầu tiên và guard Epic-43-đã-cắt enforce trên mọi launch path miễn phí.
+
+**Acceptance Criteria:**
+- **Given** `ScheduleConfig` (schemas.py:24-36) + celery beat sẵn, **When** implement, **Then**:
+  - MỘT meta-scheduler beat entry (pattern `check_periodic_schedules`, celery_app.py:348-356) quét `lead_campaigns WHERE next_run_at <= now()` (architect A2 — không parse schedule mỗi tick) → `open_campaign_run(trigger='scheduled')` → `launch_campaign_run.apply_async` — KHÔNG beat per-campaign; campaign.status 'scheduled'↔'running'/'completed' cập nhật theo lifecycle (khớp FE enum).
+  - `max_runs` enforce bằng count `campaign_runs`; stale-run reaper cùng tick: `running` quá threshold → `failed`.
+  - `spec.metadata['launch_config']` decision pin trong spec story: wire `auto_start` hoặc drop khỏi contract.
+- **And** quota check nằm TRONG `open_campaign_run` (single door — review F8/F10: cover manual + scheduled + async + agent-managed nếu sau này opt-in): rule pin trong spec (đề xuất analyst: **N=10 runs/campaign/day + M=500 leads/workspace/day** — conservative, tune sau; đếm qua `campaign_leads` join theo window — pin nguồn đếm); check + insert trong MỘT transaction + advisory lock `hashtext('campaign_run', campaign_id)` (campaign đã tồn tại → key ổn định); vượt → 429 + detail (route) / skip + **`skipped_by_quota` counter++ trên campaign** (party — observable, không run row hư); không charge, không run row.
+- **And** opt-in bookkeeping nghĩa agent paths KHÔNG ăn quota (không qua `open_campaign_run`) — pin regression test "agent call không tạo run, không bị throttle".
+- **Implementation notes:** Ước: lớn.
+
+### Story 44.4: Per-run usage accounting (`cost_micros` từ TokenUsage) + vertical #2 proof e2e
+
+**As a** PM/QA/finance,
+**I want** mỗi run ghi usage thật + vertical thứ hai chạy xuyên pipeline persisted,
+**So that** accounting có per-run granularity (dù chưa bill) và model chứng minh generalize.
+
+**Acceptance Criteria:**
+- **Given** campaign path unbilled (review F9 — `billing_unit=None`, không charge door), **When** run chạy, **Then** `campaign_runs.cost_micros` = tổng TokenUsage rows ghi trong run (attach `campaign_run_id` qua `call_details` JSON tại `record_token_usage`, token_tracking_service.py:581 — pin chính xác propagation: run-scoped context hoặc caller truyền); scrape-only run → `cost_micros=0` là giá trị ĐÚNG (documented — usage, không phải charge).
+- **And** payer semantics `_resolve_workspace_owner`; failed run ghi usage đã phát sinh trước khi fail.
+- **And** e2e vertical #2 (đề xuất TMĐT supply — legal-entity MST path qua supply_eligible enterprise+muasamcong): `POST /campaigns` → launch → run record → `campaign_leads` role đúng → list/detail history; rename → campaign_id không đổi; re-launch → run mới, không duplicate membership; demand regression cũng có run + junction.
+- **And** evidence → test-summary + retro input.
+- **Implementation notes:** Ước: vừa. `auto_refund_lead_task` vẫn dead-producer (deferred); charge_capability door cho campaign path = Platform design, không phải epic này.
+
+**Test targets (dev pin):** `tests/unit/services/test_campaign_service.py` (44.1 — `open_campaign_run`, quota hook, get-or-create race) + `tests/unit/lead_intelligence/test_campaign_binding.py` (44.1 — opt-in, agent-path pollution regression, junction `accepted_lead_ids`) + `tests/unit/routes/test_campaign_crud_routes.py` + wire-contract test vs `campaign.types.ts` (44.2 — response shape `campaignSchema`, status enum, 409/422) + `tests/unit/tasks/test_campaign_scheduler.py` (44.3 — `next_run_at` tick, concurrent-run guard, quota 429/skip) + `tests/integration/campaigns/test_campaign_e2e.py` (44.4 — vertical #2, PAT thật, run + junction + rename/relaunch).
+
+### Epic 44 Non-Goals
+
+- No `match_mode="pool"` matching / `corpus_scope="platform_b2b"` — vẫn gated Platform.
+- No `campaign:*` PAT scope — reuse `leads:read`/`leads:write`.
+- No lead-visibility RLS replication trên `campaign_leads` — tenant RLS only (documented deviation).
+- No merge alembic heads cũ — chỉ chain off mainline head.
+- No charge_capability door / billing design cho campaign path — `cost_micros` là usage accounting từ TokenUsage; charge per run/lead là pricing decision Platform (review F9).
+- No SLA auto-refund async — `auto_refund_lead_task` vẫn dead-producer.
+- No campaign list/history UI page mới — endpoints sống + FE dead path wire.
+- No dedupe-key chứa tax_id, no role-array dual-role (deferred Epic 43).
+- No backfill `campaign_leads` cho leads cũ — forward-only.
+- No PDPD consent pipeline, no B2C supply routing, no Maps adapter.
+- `launch_config` wire-or-drop = decision trong 44.3.
+
+## Epic 45: Campaign Productization — list/detail UI + lifecycle + schedule (Productized, FE-led) [skeleton — tech review 4-lens applied 2026-11-18]
+
+**Goal:** Epic 44 ship backend persistence nhưng "headless" — list/detail page chưa tồn tại (`leads/campaigns/` chỉ có `new/`; `listCampaigns`/`getCampaign`/`pauseCampaign`/`updateCampaign` zero call sites ngoài `use-campaign-builder.ts`), và một lớp wire drift FE↔backend chưa ai nối. Epic này sống hóa surface: contract reconcile + list page + detail/run-history + lifecycle actions + schedule editor + browser e2e.
+
+**Wire-contract gaps đã verify (review 4-lens, 12/12 CONFIRMED):**
+- **G-1 [backend]** `CampaignUpdateRequest` chỉ name+status (`campaign_routes.py:65-70`, PATCH :474-534) — `schedule_frequency`/`schedule_cron`/`max_runs` (`campaigns.py:67-69`) unreachable qua API → `status='scheduled'` + `next_run_at=None` tick vô hình (`campaign_tasks.py:173-183`). Vá: PATCH += 3 fields + **recompute `next_run_at` cả khi đổi schedule fields lẫn status** (hiện chỉ recompute khi đổi status → stale bug) + cron invalid → 422 + `status='scheduled'` không có schedule → **422** ("Cần đặt lịch trước"). POST create: map `launch_config.schedule_type='recurring'` + `cron_expression`/`start_time` → schedule_* scalars — builder "recurring" hiện lưu vào `input_payload` nhưng không wire (**dead-on-arrival**, `campaign_service.py:81-97`); decision: **WIRE** (một nguồn truth = schedule_* scalars; `launch_config` chỉ là input).
+- **G-2 [FE]** `campaignStatusSchema` thiếu `'archived'` (`campaign.types.ts:4`) — FE += enum value. (Runtime hôm nay chỉ console-error vì `base-api.service.ts:305-333` dùng `safeParse` trả raw — KHÔNG throw; sửa lại premise: save flow không hỏng crash, nhưng type-unsafe + toast mơ hồ.)
+- **G-3 [FE]** `launchCampaign` (`leads-api.service.ts:232-235`) parse `campaignSchema` nhưng backend trả run-shape `{id, campaign_id, status, trigger}` (`:601-606` — thiếu cả started_at/finished_at/stats/cost_micros/error). FE += `campaignRunSchema` (fields optional trừ id/campaign_id/status/trigger) + đổi return type; backend `_run_to_response` (:311-320) += `stats`/`cost_micros`/`error` (model đã có cột — response chỉ cần expose).
+- **G-4 [FE] (mới)** `listCampaigns` gửi `limit`/`offset` nhưng backend đọc `page`/`page_size` (`campaign_routes.py:341-360`) → **pagination âm thầm bị bỏ qua**; + thiếu param `include_implicit` → toggle 45.1 không gọi được. Sửa param names + thêm `include_implicit?: boolean`.
+- **G-5 [backend]** `campaign_to_response` (:481-504) thiếu `direction`/`source`/`next_run_at`/`schedule_*`/`skipped_by_quota`/`supply_criteria` — FE `campaignSchema` cũng thiếu các field này (`campaign.types.ts:89`) → detail page 45.2 render theo direction + supply_criteria + next_run_at **không có contract**. Vá: backend mapper += fields; FE `campaignSchema` += `direction`, `supply_criteria?`, `source?`, `next_run_at?`, `schedule_*?`, `skipped_by_quota?`, `last_run_at?` (backend đã trả nhưng schema thiếu).
+- **G-6 [backend]** archived transitions **không** được pin: `_USER_SETTABLE_STATUSES` (:57-62) cho phép archived→scheduled tự do — vá guard `archived` → khác → 422 (claim "đã pin" trong draft đầu là sai).
+- **Minor pins:** `campaignUpdateInputSchema` (FE) rộng hơn PATCH backend — reconcile trong 45.1. Resume semantics: không có resume endpoint và PATCH không set được `running` — **Resume = PATCH status='scheduled'** (yêu cầu đã có schedule; không có → UI disable + gợi Launch). 429 quota: reason hiện trong `detail` string (`campaign_service.py:48-66`) — FE hiển thị detail text, backend optionally += `quota_reason` machine-readable (nice-to-have). List mapper N+1 (2 query/campaign, `:521`) — chấp nhận v1, note. `updated_at = created_at` placeholder — note. Nav flat: entry "Chiến dịch" top-level; `isLeadsActive` endsWith cần xử lý để highlight `/leads/campaigns` (`LayoutDataProvider.tsx:309`). i18n parity test cover `leads.*` en/vi — key mới phải đồng bộ cả 2 file (`tests/leads/i18n-parity.test.ts:14`). e2e: Playwright sẵn, convention port **:8000** không phải :4445 (`playwright.config.ts:38,101` — auth storageState + helper token có sẵn).
+
+### Story 45.1: Wire-contract reconcile + Campaign list page
+
+**As a** user,
+**I want** xem danh sách campaign của workspace với trạng thái/số leads/run gần nhất,
+**So that** tôi biết workspace có những campaign nào và trạng thái từng cái.
+
+**Acceptance Criteria:**
+- **Given** `campaign.types.ts` + `leads-api.service.ts`, **When** reconcile, **Then**: `campaignStatusSchema` += `'archived'`; `campaignSchema` += `direction`, `source`, `next_run_at`, `schedule_frequency?`, `schedule_cron?`, `max_runs?`, `skipped_by_quota?`, `last_run_at?`, `supply_criteria?`; thêm `campaignRunSchema` (id/campaign_id/status/trigger bắt buộc, còn lại optional); `launchCampaign` return type → `CampaignRun`; `listCampaigns` gửi `page`/`page_size` + `include_implicit?`; `campaignUpdateInputSchema` thu về khớp PATCH backend (name/status/schedule_* sau 45.3 — giữ optional, service lọc field thừa).
+- **And** backend: `campaign_to_response` += `direction`/`source`/`next_run_at`/`schedule_*`/`skipped_by_quota`/`supply_criteria` (từ `input_payload` nếu supply, fallback spec_snapshot); `_run_to_response` += `stats`/`cost_micros`/`error`.
+- **Given** trang `leads/campaigns/page.tsx` (mới), **When** load, **Then** bảng paged `page`/`page_size`: name, status badge (đủ 7 value), direction label, collected_leads_count, last_run_at, created_at; empty state CTA "Tạo chiến dịch"; row → detail. Toggle "Hiện auto-runs" → `include_implicit=true`.
+- **And** nav entry "Chiến dịch" trong leads section + active-highlight đúng path `/leads/campaigns` (kể cả `/new`, `/[id]`).
+- **And** save-flow regression: `handleSaveCampaign` create→launch dùng `CampaignRun` return; launch fail → campaign đã tạo vẫn giữ + toast phân biệt "tạo OK, launch lỗi" (hiện toast mơ hồ).
+- **And** i18n: key mới đồng bộ en+vi (parity test pass).
+- **Implementation notes:** Ước: vừa.
+
+### Story 45.2: Campaign detail + run history page (incl. campaign→leads surface)
+
+**As a** user,
+**I want** mở một campaign xem config + lịch sử run + leads mà campaign đã tạo ra,
+**So that** tôi hiểu campaign đã chạy thế nào và sinh leads nào.
+
+**Acceptance Criteria:**
+- **Given** `leads/campaigns/[campaign_id]/page.tsx` (mới), **When** load, **Then** header: name (inline rename qua PATCH), status badge, direction, source label, next_run_at khi scheduled, skipped_by_quota>0 badge; section config readonly: demand → icp_config/source_budget_config; supply → supply_criteria render đúng.
+- **And** run history table paged (mới nhất trước): status, trigger (manual/scheduled/api), started/finished/duration, stats (total_deduplicated + supply counters), cost_micros (label "usage" — không bill), error khi failed.
+- **And** **NEW** `GET /campaigns/{id}/leads` backend endpoint (paged join `campaign_leads` → leads, trả lead fields cơ bản + `role` + `created_at`) + UI section/tab "Leads" danh sách paged; row lead → lead detail nếu có route sẵn, không thì render readonly. (Junction `campaign_leads` hiện zero reader — đây là consumer đầu tiên.)
+- **And** 404/403 state rõ ràng.
+- **Implementation notes:** Ước: vừa→lớn (1 endpoint backend mới).
+
+### Story 45.3: Lifecycle actions + schedule editor (backend PATCH mở rộng)
+
+**As a** user,
+**I want** launch/pause/resume/archive campaign và đặt lịch định kỳ từ UI,
+**So that** campaign vận hành không cần gọi API tay.
+
+**Acceptance Criteria:**
+- **Given** backend, **When** vá, **Then**: `CampaignUpdateRequest` += `schedule_frequency ∈ {hourly,daily,weekly,monthly}|null`, `schedule_cron`, `max_runs`; recompute `next_run_at` khi đổi status HOẶC schedule fields; `status='scheduled'` không schedule → 422; cron invalid → 422; `archived`→khác → **422** (guard mới); POST create map `launch_config.schedule_type='recurring'` → `schedule_cron`/`frequency` + `max_runs` nếu có.
+- **And** UI detail page: actions theo status — draft/scheduled → Launch + Schedule; running → Pause; paused → **Resume (PATCH 'scheduled', disable khi không có schedule + tooltip gợi Launch)** + Archive; completed/failed → Re-run (launch) + Archive. Confirm modal launch/archive; `isSubmitting`+Loader2 convention (`LaunchScheduleStep.tsx:255`).
+- **And** schedule editor (drawer/modal): frequency hoặc cron (client-validate cơ bản + 422 server), max_runs optional, `next_run_at` preview.
+- **And** quota UX: 429 → toast hiển thị `detail` từ server; backend += `quota_reason` (`runs_per_day`|`workspace_leads_per_day`) trong error payload nếu dễ (nice-to-have).
+- **And** archived UI: badge + filter; action buttons disable.
+- **Implementation notes:** Ước: vừa→lớn (cross-stack).
+
+### Story 45.4: E2E browser + ops verify (save/launch/list/schedule flow)
+
+**As a** PM/QA,
+**I want** toàn flow create→launch→list→detail→schedule chạy e2e trên browser thật + worker/beat thật,
+**So that** campaign surface được chứng minh end-user và scheduler production path hoạt động.
+
+**Acceptance Criteria:**
+- **Given** dev stack (backend **:8000** convention `playwright.config.ts:38`, FE), **When** e2e Playwright (storageState + token helper có sẵn), **Then** pass: tạo campaign demand → save → list → detail + run history → leads section → pause → resume(scheduled) → set daily schedule → next_run_at hiển thị → archive → list filter.
+- **And** supply e2e: builder supply → save → detail render supply_criteria → launch → run stats có supply counters.
+- **And** `include_implicit` e2e: `/execute` ngoài UI → implicit ẩn default, hiện khi toggle.
+- **And** **AI-44.2 carry-in**: celery worker consume `nowing.campaigns` + beat `check-campaign-schedules` tick thật trên dev (schedule 1 campaign daily → quan sát run 'scheduled' tự tạo hoặc log tick; nếu worker/beat không chạy được dev thì ghi blocker + verify bằng invoke task trực tiếp).
+- **And** regression: double-click save không double-create.
+- **Implementation notes:** Ước: vừa. Evidence → test-summary.
+
+### Epic 45 Non-Goals
+
+- No `match_mode="pool"` / `corpus_scope="platform_b2b"` — Platform epic.
+- No edit-spec sau create (PATCH chỉ name/status/schedule_*); no delete campaign (archive thay thế — delete chưa có API, cân nhắc epic sau); no duplicate/clone (chưa có nhu cầu — ghi rõ).
+- No charge/billing UI cho `cost_micros` — usage display only.
+- No `campaign:*` PAT scope. No `automations/campaigns` (sequences). No `webset_campaigns`.
+- No real-time run progress streaming, no bulk actions, no export list, no PDPD.
+- No optimize N+1 list mapper v1 — note known-limitation.

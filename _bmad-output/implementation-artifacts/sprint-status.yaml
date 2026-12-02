@@ -41,7 +41,7 @@
 # - Retrospective appends its action items to action_items; sprint-status surfaces open ones
 
 generated: "2026-08-21 07:19"
-last_updated: '10-12-2026 16:48'
+last_updated: '11-18-2026 21:06'
 # bmad-sprint-planning full run: 2026-08-20 15:15 — 0 status changes, 27-1/27-2 ready-for-dev
 # manual update 2026-09-09: split Story 21.8 into 21.8a–f per sprint-change-proposal-2026-09-09-medirus-21-8-correction.md; audit 2026-09-09: 21.8a–f done, 21.8g in-progress
 # - Parsed epics.md: 24 epics, ~160 stories.
@@ -375,7 +375,6 @@ development_status:
   33-1-automated-zero-downtime-secret_key-rotation-with-dual-key-fa: done
   33-2-superadmin-cross-workspace-global-right-to-be-forgotten-dnc: done
   33-3-two-phase-transactional-credit-locking-for-phone-waterfall-p: done
-  33-4-compliance-purge-credit-refund-30-day-window: done
   epic-33-retrospective: done
 
   epic-34: done
@@ -439,16 +438,44 @@ development_status:
   40-5-chainlens-s2s-circuit-breaker-timeout-hardening: done
   epic-40-retrospective: done
 
-  # ChainLens Websets Integration (NEW 2026-10-10)
-  # Epic 57 introduces `websets` — standalone dataset builder with `Medirus` as bounded discovery channel
-  # (VN business platforms: batdongsan, chotot, masothue, muasamcong, topcv, vietnamworks, linkedin jobs, ipvietnam)
-  # `Nowing` remains consumer of processed data via `chainlens` `/v1/websets` API
-  # `MedirusMcpClient`/`adapter_v2.py` still needed for non-websets scraping (Scraper Playground, outbound prospecting)
-  # Port note: `apps/api` uses `MEDIRUS_BASE_URL=http://localhost:3001`, `apps/worker` uses `MEDIRUS_BASE_URL=http://localhost:3333` (verified 2026-10-10)
   epic-41: done
   41-1-websets-api-client-idle-webhook-handler: done
   41-2-websets-lead-mapper-billing-gate-source-badge: done
   epic-41-retrospective: done
+
+  epic-42: done
+  42-1-pat-scoped-rest-batch-ingest-verify-harden-contract-document: done
+  42-2-toolresultenvelope-một-result-contract-xuyên-mọi-boundary: done
+  42-3-get-api-v1-scrapers-health-aggregated-channel-status: done
+  42-4-nowing_mcp-lead-tools-leads-ingest-tables-create-leads-list: done
+  42-5-hitl-approve-reject-gemini-functionresponse-mismatch-fix: done
+  42-6-step-cap-graceful-degradation-partial-synthesis-thay-vì-text: done
+  42-7-ia-fix-real-dashboard-id-leads-route-service-level-auto-tabl: done
+  42-8-forward-context-workspaceid-qua-medirus_gateway-dev-quota-fl: done
+  epic-42-retrospective: done
+
+  epic-43: done
+  43-1-campaignspec-direction-fields-ad5-joint-validation: done
+  43-2-direction-aware-adapter-resolution-registry: done
+  43-3-supply-post-filter-persist-seam-normalizedlead: done
+  43-4-lead-role-visibility-tagging-supply: done
+  43-5-fe-intake-tìm-nhà-cung-cấp-wire-contract: done
+  43-6-e2e-supply-campaign-enterprise-masothue: done
+  epic-43-retrospective: done
+
+  epic-44: done
+  44-1-lead-campaigns-campaign-runs-campaign-leads-schema-opt-in-binding: done
+  44-2-campaign-crud-launch-async-run-task: done
+  44-3-campaign-scheduler-rate-limit-guard: done
+  44-4-per-run-usage-accounting-vertical-2-e2e: done
+  epic-44-retrospective: done
+
+  epic-45: done
+  45-1-wire-contract-reconcile-campaign-list-page: done
+  45-2-campaign-detail-run-history-leads-surface: done
+  45-3-lifecycle-actions-schedule-editor: done
+  45-4-e2e-browser-ops-verify: done
+  epic-45-retrospective: done
 validation_reports:
   - story: "3.18"
     type: "code-review"
@@ -1036,3 +1063,141 @@ action_items:
     owner: "dev"
     status: done
     ref: "_bmad-output/implementation-artifacts/spec-debt-sweep-retro-action-items.md"
+  - id: "epic-42-retro-item-45-deploy-checklist-alembic-upgrade-head-mi"
+    epic: 42
+    action: "Deploy checklist: alembic upgrade head (migration 250) trước traffic
+      trên env đích — e2e chứng minh 500 nếu quên; verify medirus-mcp.log hết MissingWorkspaceId;
+      EXPLAIN ix_runs_workspace_created <200ms (AC6)"
+    owner: "ops"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-42-retro-2026-11-17.md"
+  - id: "epic-42-retro-item-46-unify-pat-check-seams-_verify_clipper_au"
+    epic: 42
+    action: "Unify PAT-check seams: _verify_clipper_auth → canonical RequirePatScope
+      khi refactor lần tới (giữ scope leads:clipper:write)"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-42-retro-2026-11-17.md"
+  - id: "epic-42-retro-item-47-mcp-error-convention-rollout-sang-featur"
+    epic: 42
+    action: "MCP error convention rollout sang feature modules khác ngoài leads (domain→JSON
+      failed / transport→ToolError)"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-42-retro-2026-11-17.md"
+  - id: "epic-42-retro-item-48-pat-seam-cho-non-leads-domains-khi-có-sc"
+    epic: 42
+    action: "PAT seam cho non-leads domains khi có scope namespace convention rộng
+      hơn leads:* (census ~80 files trong deferred-work)"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-42-retro-2026-11-17.md"
+  - id: "epic-42-retro-item-49-reverse_icp-scope-vs-cost-convention-lea"
+    epic: 42
+    action: "reverse_icp scope-vs-cost convention: leads:read đang gác endpoint chạy
+      LLM — cần chuẩn scope-theo-cost"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-42-retro-2026-11-17.md"
+  - id: "epic-42-retro-item-50-pat-mint-validate-scopes-cho-moi-token_k"
+    epic: 42
+    action: "PAT mint: validate scopes cho moi token_kind (hien chi agent_chat); merge
+      KNOWN_PAT_SCOPES + AGENT_CHAT_SCOPES thanh 1 catalog"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-42-retro-2026-11-17.md"
+  - id: "epic-42-retro-item-51-reset-_synthesis_workspace_id-contextvar"
+    epic: 42
+    action: "Reset _synthesis_workspace_id ContextVar sau run_stream_loop — tranh
+      wrong-workspace synthesis khi task context reuse"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-42-retro-2026-11-17.md"
+  - id: "epic-43-retro-item-52-supply-post-filter-trên-preview-path-per"
+    epic: 43
+    action: "Supply post-filter trên preview path (persist=false) hoặc document behavior
+      — preview hiện trả leads unfiltered, không counters"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-43-retro-2026-11-18.md"
+  - id: "epic-43-retro-item-53-consolidate-direction-read-helpers-regis"
+    epic: 43
+    action: "Consolidate direction-read helpers: registry _spec_direction vs orchestrator
+      inline duck-typing (orchestrator.py:967-971)"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-43-retro-2026-11-18.md"
+  - id: "epic-43-retro-item-54-rate-limit-abuse-guard-cho-campaign-endp"
+    epic: 43
+    action: "Rate-limit/abuse guard cho campaign endpoints (carry-over deferred, cần
+      campaign_runs store)"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-43-retro-2026-11-18.md"
+  - id: "epic-44-retro-item-55-fe-reconcile-launchcampaign-run-shape-vs"
+    epic: 44
+    action: "FE reconcile launchCampaign run-shape vs campaignSchema (leads-api.service.ts:232)"
+    owner: "dev/fe"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-44-retro-2026-11-18.md"
+  - id: "epic-44-retro-item-56-deploy-verify-launch_campaign_run-worker"
+    epic: 44
+    action: "Deploy-verify launch_campaign_run worker that + check-campaign-schedules
+      tick live + alembic 250→251 prod"
+    owner: "ops"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-44-retro-2026-11-18.md"
+  - id: "epic-44-retro-item-57-index-token_usage-call_details-campaign_"
+    epic: 44
+    action: "Index token_usage call_details campaign_run_id neu run density tang"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-44-retro-2026-11-18.md"
+  - id: "epic-44-retro-item-58-tach-semantics-skipped_by_quota-counter"
+    epic: 44
+    action: "Tach semantics skipped_by_quota counter (quota vs concurrent)"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-44-retro-2026-11-18.md"
+  - id: "epic-44-retro-item-59-carry-over-ai-43-3-preview-filter-ai-43"
+    epic: 44
+    action: "Carry-over AI-43.3 preview filter + AI-43.4 direction helpers + AI-42
+      deploy checklist"
+    owner: "dev/ops"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-44-retro-2026-11-18.md"
+  - id: "AI-45.1"
+    epic: 45
+    action: "Thêm cột updated_at (server onupdate) lên lead_campaigns hoặc bỏ field
+      khỏi FE contract — mapper hiện trả created_at (campaign_service.py:490)"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-45-retro-2026-11-18.md"
+  - id: "AI-45.2"
+    epic: 45
+    action: "Batch/denormalize last_run_at + collected_leads_count trong list page
+      (2 query/campaign -> ~200 queries o page_size=100)"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-45-retro-2026-11-18.md"
+  - id: "AI-45.3"
+    epic: 45
+    action: "campaignLeadItemSchema: lead_role enum -> z.string() long + di doi khoi
+      .passthrough() deprecated (zod 4.2.1)"
+    owner: "dev"
+    status: done
+    ref: "_bmad-output/implementation-artifacts/epic-45-retro-2026-11-18.md"
+  - id: "AI-45.4"
+    epic: 45
+    action: "Dev-stack drift: backend :4445 tro DB :5434 dang down — restart docker
+      dev DB / document temp-stack e2e recipe"
+    owner: "ops"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-45-retro-2026-11-18.md"
+  - id: "AI-45.5"
+    epic: 45
+    action: "Prod deploy checklist: alembic upgrade head -> 251 + worker/beat prod
+      verify (gop AI-42 deploy checklist)"
+    owner: "ops"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-45-retro-2026-11-18.md"

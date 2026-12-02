@@ -2033,4 +2033,40 @@ Sweep toàn bộ sổ cái deferred-work.md: ~96 block; 10 block đóng bằng R
   - ~~**Status:** BLOCKED-OUTSIDE-REPO~~
   - **RESOLVED 2026-10-14:** Chính sách đã được Product Owner xác định và ghi thành văn bản tại `_bmad-output/planning-artifacts/credit-refund-policy-compliance-purge-draft-2026-10-13.md`; `sprint-status.yaml` đánh dấu `epic-33-retro-item-35` = `done` (ref policy doc). Bản ghi BLOCKED-OUTSIDE-REPO trước đó là stale.
 
+## Deferred from: Epic 42 Hermes-replay e2e (2026-11-17, live verification)
 
+- **Finding:** `api_access_enabled` gate — PAT chỉ thấy/call được workspace có `api_access_enabled=true` (`GET /workspaces` trả `[]` silently cho PAT, `RequirePermission` 403 ở write endpoints). **Update 2026-11-17:** `PUT /workspaces/{id}/api-access` ĐÃ tồn tại (`core.py:430`, perm `API_ACCESS_MANAGE`, session-only) — gap thực sự chỉ là **discoverability**: 403 body không nói flag nào/cách bật, agent ngoài vấp mà không biết tại sao.
+  - **Action:** (a) 403 detail nêu rõ flag + route bật; (b) docs external-agent onboarding trong `nowing_mcp` README.
+  - **Reason / when to revisit:** Gate cố ý (fail-closed đúng thiết kế bảo mật). Đã spec trong `spec-42-9-lead-pat-scope-hardening.md` (T3).
+
+- **Finding:** `google_search` scraper fail khi thiếu Playwright/Patchright browser binaries ("Executable doesn't exist ... ms-playwright/chromium-1228") — dev env dependency, không phải bug code.
+  - **Action:** Thêm `patchright install` (hoặc playwright install) vào dev setup docs / setup script. Agent đã failover graceful sang Google Maps — đúng thiết kế degraded.
+  - **Reason / when to revisit:** Revisit khi làm dev-onboarding pass hoặc CI image chuẩn cho scrapers.
+
+- **Finding:** Medirus MCP session "session is closed or tainted" 1 lần trong live run (sau đó retry + `medirus_scrape_or_local` fallback thành công). Root cause session lifecycle chưa rõ (stale session cache sau khi daemon restart?).
+  - **Action:** Quan sát thêm; nếu tái diễn → audit `MedirusMcpClient` session reuse/refresh trên daemon restart.
+  - **Reason / when to revisit:** Transient, đã có fallback đúng spec. Revisit khi có báo cáo lặp hoặc production log đầy đủ.
+
+- **Finding:** `MissingWorkspaceId` trong `medirus-mcp.log` chưa verify được trực tiếp (daemon log không đọc được từ backend side; daemon sống, calls đã fire).
+  - **Action:** Runtime verify sau deploy — grep `medirus-mcp.log` để xác nhận 42.8 triệt tiêu warning.
+  - **Reason / when to revisit:** Code-level đã test (injection tại wiring layer). Revisit trong PR merge note / deploy checklist.
+
+## Deferred from: code review spec-42-9 (2026-11-17)
+
+- **Finding:** PAT-scope sweep còn thiếu 4 file routes (spec 42-10 dự kiến): `enrichment_routes.py` (enrich_leads_bulk :80, enrich_cost :121, enrich_lead :149, list_verified_contacts :197, list_enrichment_requests :227), `lead_scoring_routes.py` (score_leads perm `LEADS_SCORE` + 4 endpoint), `lead_clipper_routes.py` (clip_lead :341, get_zalo_copilot_context :486), `outbound_routes.py` (zalo-draft :173, zns-send :251, telegram-alert :556). Tất cả `get_auth_context` + perm nhưng thiếu seam `RequirePatScope` → PAT scopes bất kỳ (kể cả `[]` + `api_access_enabled`) vẫn gọi được endpoint tốn credit — cùng class lỗ hổng 42.9 vá.
+  - **Action:** Viết spec 42-10 mở rộng sweep — thêm `_pat_scope` + test pinning từng endpoint, cùng shape spec 42-9.
+  - **Reason / when to revisit:** Decision sau 4-layer review 42.9 — user chọn narrow Goal thay vì kéo dài spec. Revisit ngay khi bắt đầu hardening pass tiếp theo.
+
+- ~~**Finding:** `reverse_icp` gắn `leads:read` nhưng thực chất chạy LLM~~ **RESOLVED 2026-11-17** — AI-42.5: seam đổi `leads:read`→`leads:enrich` tại `leads_routes.py:389`.
+
+## Deferred from: spec-42-10 census (2026-11-17)
+
+- ~~**Finding:** PAT-scope sweep vẫn còn sót ít nhất 2 file lead-domain (`dnc_routes.py`, `lead_pipeline_routes.py`) + ~80 file `get_auth_context` chưa có seam.~~ **RESOLVED 2026-11-17** — spec 42-11 đã seam `dnc_routes.py` + `lead_pipeline_routes.py` (commit `22d7cbde4`). ~80 file non-leads: **AI-42.4** — `check_permission` giờ tự enforce `enforce_pat_scope(required_permission)` cho mọi `RequirePermission` caller (unified seam, scope ≡ perm), `check_workspace_access` enforce binding; `self_host` exempt. Residual: endpoint nào không đi qua `check_permission`/`RequirePermission`/`RequireWorkspaceAccess` (inline `has_permission`/`get_user_permissions` tự check) vẫn bypass api-access gate + scope — nếu phát hiện thêm thì vá theo kiểu `resolve_phone` (gọi `_enforce_api_access_gate` sau perm check).
+
+
+
+## Deferred from: code review spec-43-1 (2026-11-17)
+
+- **Finding:** `CampaignSpec` không bật `validate_assignment` và `model_copy(update=...)` bypass `model_validator` — mutation post-construction tạo spec vi phạm AD-5 (vd `spec.direction = "supply"` khi không có `supply_criteria`).
+  - **Action:** Nếu caller nào cần đổi direction post-construction → `spec.model_validate({**spec.model_dump(), "direction": "supply"})` thay vì assign trực tiếp; hoặc bật `validate_assignment=True` khi có caller thật.
+  - **Reason / when to revisit:** Latent — không consumer nào mutate spec hiện nay (verification-gap verify). Revisit nếu xuất hiện caller mutate direction/fields.

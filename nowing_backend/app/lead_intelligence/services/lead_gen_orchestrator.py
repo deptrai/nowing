@@ -19,7 +19,10 @@ from app.lead_intelligence.adapters.base import (
     NormalizedLead,
     RawLeadRecord,
 )
-from app.lead_intelligence.adapters.registry import LeadSourceAdapterRegistry
+from app.lead_intelligence.adapters.registry import (
+    LeadSourceAdapterRegistry,
+    _spec_direction,
+)
 from app.lead_intelligence.campaign.schemas import CampaignSpec, ICPCriteria
 from app.lead_intelligence.confidence import ConfidenceGate
 from app.lead_intelligence.services.deduplication_service import (
@@ -89,6 +92,94 @@ class LeadGenOrchestratorResult(BaseModel):
     source_latency_ms: dict[str, float] = Field(default_factory=dict)
     deduplication_rate: float = 0.0
     location_match_metadata: LocationMatchMetadata | None = None
+    # Epic 43.3: counters của supply post-filter tại persist seam (demand để rỗng)
+    supply_filter_counters: dict[str, int] = Field(default_factory=dict)
+    # Epic 44.1: campaign bookkeeping — chỉ có khi route truyền opt-in campaign.
+    campaign_id: UUID | None = None
+    campaign_run_id: UUID | None = None
+
+
+def _apply_supply_post_filter(
+    leads: list[NormalizedLead],
+    supply_criteria: Any,
+) -> tuple[list[NormalizedLead], dict[str, int]]:
+    """Epic 43.3: post-filter lead supply ngay trước ``ingest_batch``.
+
+    Chỉ gọi khi ``direction == "supply"``. Trả về ``(kept_leads, counters)``
+    với counters: ``filtered_no_tax_id``, ``filtered_min_rating``,
+    ``filtered_unverified``, ``filtered_sparse_identity``,
+    ``filtered_outside_locations`` và ``unrated_kept`` (rating None được giữ).
+    """
+    counters: dict[str, int] = {
+        "filtered_no_tax_id": 0,
+        "filtered_min_rating": 0,
+        "filtered_unverified": 0,
+        "filtered_sparse_identity": 0,
+        "filtered_outside_locations": 0,
+        "unrated_kept": 0,
+    }
+
+    # Location profiles build một lần; "toàn quốc"/"*" => bỏ guard location.
+    loc_profiles: list[dict[str, Any]] | None = []
+    for loc in getattr(supply_criteria, "locations", None) or []:
+        target = str(loc or "").strip()
+        if not target:
+            continue
+        if target.lower() in ("toàn quốc", "*"):
+            loc_profiles = None
+            break
+        p_code = resolve_city_code(target) or target
+        loc_profiles.append({"province_code": p_code, "province_name": target})
+    if loc_profiles is not None and not loc_profiles:
+        loc_profiles = None
+
+    def _loc_allowed(lead: NormalizedLead) -> bool:
+        if loc_profiles is None:
+            return True
+        # Thiếu cả city lẫn address -> text rỗng -> không match -> drop.
+        text = " ".join(
+            part for part in (lead.city, lead.address) if part and part.strip()
+        )
+        return any(
+            LeadGenOrchestrator.evaluate_hierarchical_location_match(text, profile)[0]
+            for profile in loc_profiles
+        )
+
+    min_rating = float(getattr(supply_criteria, "min_rating", 0.0) or 0.0)
+    kept: list[NormalizedLead] = []
+    for lead in leads:
+        # Thứ tự guard cố định: drop đầu tiên gặp mới được tính counter.
+        if getattr(supply_criteria, "require_tax_id", False) and not lead.tax_id:
+            counters["filtered_no_tax_id"] += 1
+            continue
+        if min_rating > 0.0:
+            if lead.rating is None:
+                # D3: fail-open cho unrated — phần lớn adapter chưa emit rating.
+                counters["unrated_kept"] += 1
+            elif lead.rating < min_rating:
+                counters["filtered_min_rating"] += 1
+                continue
+        if getattr(supply_criteria, "require_verified", False) and lead.verified is not True:
+            # D2: strict — None cũng drop.
+            counters["filtered_unverified"] += 1
+            continue
+        if not (lead.company_name and lead.company_name.strip()) and not lead.tax_id:
+            # Sparse identity: tránh "Doanh nghiệp" HMAC-merge rác.
+            counters["filtered_sparse_identity"] += 1
+            continue
+        if not _loc_allowed(lead):
+            counters["filtered_outside_locations"] += 1
+            continue
+        kept.append(lead)
+    return kept, counters
+
+
+def _spec_supply_criteria(spec: Any) -> Any:
+    """Đọc ``supply_criteria`` cho spec dict lẫn object — cặp với
+    ``_spec_direction`` của registry (AI-43.4: một nơi đọc direction duy nhất)."""
+    if isinstance(spec, dict):
+        return spec.get("supply_criteria")
+    return getattr(spec, "supply_criteria", None)
 
 
 class WorkspaceOwnerNotFound(Exception):
@@ -599,6 +690,17 @@ class LeadGenOrchestrator:
 
         if campaign_spec is not None:
             effective_query = campaign_spec.query or query
+            # Epic 43.2: supply + query rỗng -> tổng hợp từ supply_criteria
+            # (route /run truyền query=""), không đọc icp_criteria.
+            if (
+                not effective_query
+                and campaign_spec.direction == "supply"
+                and campaign_spec.supply_criteria is not None
+            ):
+                supply_parts = list(campaign_spec.supply_criteria.categories) + list(
+                    campaign_spec.supply_criteria.locations
+                )
+                effective_query = " ".join(supply_parts)
             effective_table_id = campaign_spec.table_id or table_id
             effective_concurrency = campaign_spec.concurrency_limit or concurrency_limit
             effective_timeout = (
@@ -659,10 +761,19 @@ class LeadGenOrchestrator:
                     )
                     for record in raw_records:
                         try:
-                            # Pre-filter by ICP criteria before full normalization
-                            passes, loc_score = self.pre_filter_by_icp(
-                                record, icp_criteria, location_profile=loc_profile
-                            )
+                            # Epic 43.2: supply -> bỏ ICP pre-filter (no-op),
+                            # record supply không theo ICP demand.
+                            if campaign_spec is not None and (
+                                campaign_spec.direction == "supply"
+                            ):
+                                passes, loc_score = True, 100.0
+                            else:
+                                # Pre-filter by ICP criteria before full normalization
+                                passes, loc_score = self.pre_filter_by_icp(
+                                    record,
+                                    icp_criteria,
+                                    location_profile=loc_profile,
+                                )
                             if not passes:
                                 continue
                             norm = adapter.normalize_lead(record)
@@ -792,6 +903,24 @@ class LeadGenOrchestrator:
             for a in adapters
         ]
 
+        # AI-43.3: supply post-filter chạy NGAY tại generation seam — preview
+        # (persist=false) lẫn persist path đều nhận leads đã lọc + counters.
+        # Trước đây chỉ chạy trong execute_and_persist → preview trả leads
+        # thô (retro-43 F3). deduplicated_count giữ pre-filter (đo dedupe);
+        # total_deduplicated = post-filter (số leads cuối trả về) — parity
+        # với semantics persist path cũ.
+        deduped_pre_filter_count = len(final_leads)
+        supply_filter_counters: dict[str, int] = {}
+        if (
+            campaign_spec is not None
+            and _spec_direction(campaign_spec) == "supply"
+        ):
+            criteria = _spec_supply_criteria(campaign_spec)
+            if criteria is not None:
+                final_leads, supply_filter_counters = _apply_supply_post_filter(
+                    final_leads, criteria
+                )
+
         # Location-match telemetry for smoke-test feedback loop.
         loc_profile_for_meta = (
             getattr(campaign_spec, "location_profile", None)
@@ -817,7 +946,7 @@ class LeadGenOrchestrator:
             location_match_metadata=location_metadata,
             deduplication_summary={
                 "raw_count": total_discovered,
-                "deduplicated_count": len(final_leads),
+                "deduplicated_count": deduped_pre_filter_count,
                 # DNC filtering is delegated to LeadBatchService at persistence time.
                 # The real suppression count is reported by execute_and_persist.
                 "dnc_suppressed_count": 0,
@@ -825,6 +954,7 @@ class LeadGenOrchestrator:
             execution_time_ms=execution_time_ms,
             source_latency_ms=source_latency_ms,
             deduplication_rate=deduplication_rate,
+            supply_filter_counters=supply_filter_counters,
         )
 
     async def _assign_new_leads(
@@ -887,8 +1017,63 @@ class LeadGenOrchestrator:
         limit: int = 50,
         filters: dict[str, Any] | None = None,
         campaign_spec: CampaignSpec | None = None,
+        campaign: Any | None = None,
+        campaign_run_id: UUID | None = None,
     ) -> LeadGenOrchestratorResult:
-        """Execute lead generation and atomically persist records via LeadBatchService."""
+        """Execute lead generation and atomically persist records via LeadBatchService.
+
+        Epic 44.1: opt-in bookkeeping qua keyword-only ``campaign`` +
+        ``campaign_run_id`` (KHÔNG bao giờ infer từ ``campaign_spec.name``).
+        Caller truyền ``campaign`` → junction ``campaign_leads`` + finalize
+        run; không truyền → 0 row campaign, vẫn được fix commit T0 ở cuối
+        (leads persist durable cho cả agent path).
+
+        Epic 44.4: khi ``campaign_run_id`` có mặt, hàm set contextvar
+        ``current_campaign_run_id`` quanh toàn bộ execution rồi reset trong
+        ``finally`` — mọi ``record_token_usage`` call (callers trong
+        billing.py, zero-touch) tự tag ``call_details['campaign_run_id']`` để
+        ``finalize_campaign_run`` sum thành ``cost_micros``. Implementation
+        nằm ở :meth:`_execute_and_persist_impl`; wrapper này chỉ quản lý
+        contextvar để body không phải re-indent.
+        """
+        from app.services.token_tracking_service import current_campaign_run_id
+
+        campaign_run_token = None
+        if campaign_run_id is not None:
+            campaign_run_token = current_campaign_run_id.set(str(campaign_run_id))
+        try:
+            return await self._execute_and_persist_impl(
+                session=session,
+                workspace_id=workspace_id,
+                query=query,
+                table_id=table_id,
+                user_id=user_id,
+                client_id=client_id,
+                limit=limit,
+                filters=filters,
+                campaign_spec=campaign_spec,
+                campaign=campaign,
+                campaign_run_id=campaign_run_id,
+            )
+        finally:
+            if campaign_run_token is not None:
+                current_campaign_run_id.reset(campaign_run_token)
+
+    async def _execute_and_persist_impl(
+        self,
+        session: AsyncSession,
+        workspace_id: int,
+        query: str = "",
+        table_id: str | None = None,
+        user_id: UUID | None = None,
+        client_id: str | None = None,
+        limit: int = 50,
+        filters: dict[str, Any] | None = None,
+        campaign_spec: CampaignSpec | None = None,
+        campaign: Any | None = None,
+        campaign_run_id: UUID | None = None,
+    ) -> LeadGenOrchestratorResult:
+        """Body của :meth:`execute_and_persist` (contextvar đã set bởi wrapper)."""
         from app.services.lead_batch_service import LeadBatchService
 
         effective_table_id = (
@@ -914,11 +1099,89 @@ class LeadGenOrchestrator:
             campaign_spec=campaign_spec,
             db_session=session,
         )
+
+        campaign_id = getattr(campaign, "id", None) if campaign is not None else None
+
+        # Local helper: finalize run (nếu có) + commit 1 điểm.
+        # Mọi return path của hàm này phải đi qua đây — fix T0 (leads roll back
+        # trong prod vì không commit) và không bỏ run ở trạng thái 'running'.
+        async def _finalize(
+            run_status: str,
+            *,
+            stats: dict[str, Any] | None = None,
+            error: str | None = None,
+            accepted_lead_ids: list[UUID] | None = None,
+            role: str | None = None,
+        ) -> None:
+            if campaign is not None and campaign_run_id is not None:
+                from app.lead_intelligence.services import campaign_service
+
+                if accepted_lead_ids:
+                    await campaign_service.persist_campaign_leads(
+                        session,
+                        campaign=campaign,
+                        run_id=campaign_run_id,
+                        accepted_lead_ids=accepted_lead_ids,
+                        role=role or "buyer",
+                        stats=stats if stats is not None else {},
+                    )
+                await campaign_service.finalize_campaign_run(
+                    session,
+                    run_id=campaign_run_id,
+                    status=run_status,
+                    stats=stats,
+                    error=error,
+                )
+            await session.commit()
+
+        def _tag_result() -> None:
+            search_result.campaign_id = campaign_id
+            search_result.campaign_run_id = campaign_run_id
+
         if not search_result.leads:
+            empty_stats: dict[str, Any] = {
+                "ingested_count": 0,
+                "accepted_lead_count": 0,
+            }
+            # AI-43.3: post-filter chạy upstream ở generation seam — counters
+            # đã nằm trong search_result; giữ chúng trong run stats.
+            if search_result.supply_filter_counters:
+                empty_stats["supply_filter_counters"] = (
+                    search_result.supply_filter_counters
+                )
+            await _finalize("succeeded", stats=empty_stats)
+            _tag_result()
             return search_result
+
+        # Epic 43.4: supply leads được tag role/visibility qua extra_metadata
+        # ngay tại build site — demand path không thêm key nào. Tag nằm trong
+        # lead_dict, ingest_batch passthrough + upsert JSONB merge giữ key cũ.
+        supply_tags: dict[str, Any] | None = None
+        if campaign_spec is not None:
+            # AI-43.4: dùng helper chung _spec_direction thay duck-typing inline.
+            if _spec_direction(campaign_spec) == "supply":
+                spec_name = (
+                    campaign_spec.get("name", "")
+                    if isinstance(campaign_spec, dict)
+                    else getattr(campaign_spec, "name", "")
+                )
+                spec_visibility = (
+                    campaign_spec.get("visibility", "private")
+                    if isinstance(campaign_spec, dict)
+                    else getattr(campaign_spec, "visibility", "private")
+                )
+                supply_tags = {
+                    "lead_role": "supplier",
+                    "campaign_direction": "supply",
+                    "campaign_key": spec_name,
+                    "visibility": spec_visibility,
+                }
 
         lead_dicts: list[dict[str, Any]] = []
         for lead in search_result.leads:
+            extra_metadata: dict[str, Any] = dict(lead.raw_data.get("extra_metadata") or {})
+            if supply_tags is not None:
+                extra_metadata.update(supply_tags)
             lead_dicts.append(
                 {
                     "client_id": effective_client_id,
@@ -946,15 +1209,26 @@ class LeadGenOrchestrator:
                     "tax_id": lead.tax_id,
                     "contact_name": lead.contact_name or lead.legal_rep,
                     "title": lead.title,
+                    "extra_metadata": extra_metadata,
                 }
             )
 
         service = LeadBatchService()
         try:
-            summary = await service.ingest_batch(session, workspace_id, lead_dicts)
+            # Epic 44.1: SAVEPOINT quanh ingest — lỗi DB abort tx; rollback tới
+            # savepoint giữ outer tx khỏe để finalize run 'failed' + commit.
+            async with session.begin_nested():
+                summary = await service.ingest_batch(
+                    session, workspace_id, lead_dicts
+                )
         except Exception as exc:  # lead intelligence operation fallback
             logger.error("Failed to persist leads via LeadBatchService: %s", exc)
-            return LeadGenOrchestratorResult(
+            await _finalize(
+                "failed",
+                error=f"ingest_batch failed: {exc}",
+                stats={"ingested_count": 0, "failed_count": 1},
+            )
+            degraded = LeadGenOrchestratorResult(
                 status="degraded",
                 total_discovered=search_result.total_discovered,
                 total_deduplicated=0,
@@ -964,7 +1238,10 @@ class LeadGenOrchestrator:
                     "persistence_error",
                 ],
                 table_id=table_id,
+                campaign_id=campaign_id,
+                campaign_run_id=campaign_run_id,
             )
+            return degraded
 
         # Filter response to only the leads that survived DNC and DB upsert.
         accepted = summary.get("accepted") or [True] * len(search_result.leads)
@@ -975,6 +1252,39 @@ class LeadGenOrchestrator:
 
         new_lead_ids = summary.get("accepted_lead_ids") or []
         assignment = await self._assign_new_leads(session, workspace_id, new_lead_ids)
+
+        # Epic 44.1: junction + finalize run trước commit. Role suy ra từ
+        # campaign direction (buyer=demand, supplier=supply).
+        role = "buyer"
+        if campaign is not None:
+            campaign_direction = getattr(campaign, "direction", None) or (
+                campaign_spec.direction
+                if campaign_spec is not None
+                and hasattr(campaign_spec, "direction")
+                else "demand"
+            )
+            role = "supplier" if campaign_direction == "supply" else "buyer"
+        success_stats: dict[str, Any] = {
+            "ingested_count": summary.get("ingested_count", 0),
+            "skipped_blacklisted_count": summary.get(
+                "skipped_blacklisted_count", 0
+            ),
+            "failed_count": summary.get("failed_count", 0),
+            "accepted_lead_count": len(new_lead_ids),
+            "execution_time_ms": summary.get("execution_time_ms"),
+        }
+        # AI-43.3: counters từ generation seam — observable trên cả happy path
+        # (trước đây chỉ xuất hiện ở early-return khi post-filter rỗng).
+        if search_result.supply_filter_counters:
+            success_stats["supply_filter_counters"] = (
+                search_result.supply_filter_counters
+            )
+        await _finalize(
+            "succeeded",
+            stats=success_stats,
+            accepted_lead_ids=list(new_lead_ids),
+            role=role,
+        )
 
         # Update the search result with actual persistence counts.
         existing_summary = getattr(search_result, "deduplication_summary", None)
@@ -995,6 +1305,7 @@ class LeadGenOrchestrator:
                 *search_result.degraded_sources,
                 "assignment_failed",
             ]
+        _tag_result()
         return search_result
 
     @staticmethod

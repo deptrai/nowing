@@ -243,9 +243,13 @@ async def test_degraded_sources_gets_assignment_failed(db_session, db_workspace,
     assert "assignment_failed" in result.degraded_sources
 
     # Guard: the production code must contain the same wiring (not just this test).
+    # Epic 44.4 split the body into execute_and_persist (contextvar wrapper) +
+    # _execute_and_persist_impl (the actual persist path), so inspect both.
     import inspect
 
-    src = inspect.getsource(lgo.LeadGenOrchestrator.execute_and_persist)
+    wrapper_src = inspect.getsource(lgo.LeadGenOrchestrator.execute_and_persist)
+    impl_src = inspect.getsource(lgo.LeadGenOrchestrator._execute_and_persist_impl)
+    src = wrapper_src + "\n" + impl_src
     assert '"assignment_status": assignment["assignment_status"]' in src
     assert '"assignment_failed"' in src
 

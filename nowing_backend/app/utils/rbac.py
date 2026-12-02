@@ -121,7 +121,11 @@ async def _enforce_api_access_gate(
     if auth.is_gated and not workspace.api_access_enabled:
         raise HTTPException(
             status_code=403,
-            detail="API access is not enabled for this workspace.",
+            detail=(
+                "API access is not enabled for this workspace. Enable via "
+                f"PUT /api/v1/workspaces/{workspace_id}/api-access "
+                "(requires API_ACCESS_MANAGE, session auth)."
+            ),
         )
 
     return workspace
@@ -170,9 +174,52 @@ async def check_permission(
     if not has_permission(permissions, required_permission):
         raise HTTPException(status_code=403, detail=error_message)
 
+    # AI-42.4: unified PAT seam — scope = permission string (identity map).
+    # PAT effective power = min(membership perms, pat.scopes): membership +
+    # perm check chạy trước nên PAT chỉ thu hẹp, không bao giờ mở rộng.
+    # self_host keys là owner-minted full-access → exempt theo thiết kế.
+    # Chạy TRƯỚC api-access gate (binding-first convention — PAT bound ws-B
+    # gọi ws-A phải 403 "outside pat scope", không lộ api-access state).
+    if auth.is_gated and getattr(auth.pat, "token_kind", None) != "self_host":
+        await enforce_pat_scope(auth, workspace_id, required_permission)
+
     await _enforce_api_access_gate(session, auth, workspace_id)
 
     return membership
+
+
+async def enforce_pat_scope(
+    auth: AuthContext,
+    workspace_id: int,
+    required_scope: str,
+) -> None:
+    """Enforce PAT scope + workspace binding for a workspace-scoped write.
+
+    Session/system principals are unaffected (their authorization comes from
+    ``check_permission``). A PAT must (a) be bound to the same workspace or be
+    unbound/legacy, and (b) carry the required scope. Fail-closed: legacy
+    tokens with ``scopes=[]`` never pass.
+
+    This is the single named seam for REST PAT scope enforcement (AD-2);
+    message text follows the ``app/auth/agent_chat.py`` convention.
+    """
+    if not auth.is_gated:
+        return
+    pat = auth.pat
+    if pat is None:
+        raise HTTPException(status_code=403, detail="permission missing")
+
+    if pat.workspace_id is not None and pat.workspace_id != workspace_id:
+        raise HTTPException(
+            status_code=403,
+            detail="workspace_id outside pat scope",
+        )
+
+    if required_scope not in (pat.scopes or []):
+        raise HTTPException(
+            status_code=403,
+            detail=f"permission missing: {required_scope}",
+        )
 
 
 async def check_workspace_access(
@@ -201,6 +248,23 @@ async def check_workspace_access(
         raise HTTPException(
             status_code=403,
             detail="You don't have access to this workspace",
+        )
+
+    # AI-42.4: PAT workspace binding — PAT bound ws-A không được đọc ws-B
+    # (membership-level check không có scope map → chỉ binding).
+    # self_host keys exempt (owner-minted full-access).
+    # Binding-first: chạy TRƯỚC api-access gate để không lộ gate state.
+    pat = getattr(auth, "pat", None)
+    if (
+        auth.is_gated
+        and pat is not None
+        and getattr(pat, "token_kind", None) != "self_host"
+        and pat.workspace_id is not None
+        and pat.workspace_id != workspace_id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="workspace_id outside pat scope",
         )
 
     await _enforce_api_access_gate(session, auth, workspace_id)

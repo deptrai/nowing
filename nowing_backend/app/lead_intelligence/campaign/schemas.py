@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.lead_intelligence.adapters.base import LeadSourceCategory
 from app.lead_intelligence.schemas import LocationProfilePayload
@@ -24,7 +24,13 @@ class ScheduleFrequency(StrEnum):
 
 
 class ScheduleConfig(BaseModel):
-    """Schedule and automation parameters for a recurring campaign."""
+    """Schedule and automation parameters for a recurring campaign.
+
+    Epic 44.3: class vẫn parse được (inert metadata — spec giữ), nhưng
+    source of truth cho scheduler là các scalar ``schedule_frequency`` /
+    ``schedule_cron`` / ``max_runs`` / ``next_run_at`` trên bảng
+    ``lead_campaigns``. ``launch_config`` đã DROP — không wire.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -110,6 +116,50 @@ class ICPCriteria(BaseModel):
     location_profile: LocationProfilePayload | None = None
 
 
+class SupplyCriteria(BaseModel):
+    """Tiêu chí tìm nhà cung cấp cho campaign chiều supply (Epic 43)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    categories: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]] = (
+        Field(min_length=1, description="Supplier categories/industries to hunt")
+    )
+    locations: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]] = (
+        Field(min_length=1, description="Target locations for supplier search")
+    )
+    require_tax_id: bool = Field(default=True, description="Drop leads without tax ID (MST)")
+    min_rating: float = Field(
+        default=0.0, ge=0.0, le=5.0, description="Minimum supplier rating (0 = no filter)"
+    )
+    require_verified: bool = Field(
+        default=False, description="Drop leads without a verified flag from the adapter"
+    )
+
+
+def _icp_config_has_content(icp_config: Any) -> bool:
+    """True khi ``icp_config`` mang nội dung ICP thật (non-empty string/list/
+
+    dict/True/non-zero). FE CampaignCreateInput luôn gửi ``icp_config``
+    zeroed (``template`` là nhãn form, không phải ICP data) — zeroed tính
+    là vắng mặt (retro Epic 43 AI-43.2).
+    """
+    if not isinstance(icp_config, dict):
+        return bool(icp_config)
+    for key, value in icp_config.items():
+        if key == "template":
+            continue  # nhãn vertical template của form, không phải ICP content
+        if value in (None, "", [], {}):
+            continue
+        if isinstance(value, (list, dict, set, tuple)) and len(value) == 0:
+            continue
+        if value is False or value == 0:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        return True
+    return False
+
+
 class CampaignSpec(BaseModel):
     """Complete specification of a signal-first lead generation campaign."""
 
@@ -158,19 +208,150 @@ class CampaignSpec(BaseModel):
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
+    # Campaign direction (Epic 43) — default-safe: demand-shaped spec cũ parse không đổi
+    direction: Literal["demand", "supply"] = Field(
+        default="demand", description="Campaign direction: demand hunts buyers, supply hunts suppliers"
+    )
+    match_mode: Literal["mine", "pool", "hybrid"] = Field(
+        default="mine", description="Matching surface (pool/hybrid gated to platform phase)"
+    )
+    supply_criteria: SupplyCriteria | None = Field(
+        default=None, description="Required when direction='supply'; forbidden otherwise"
+    )
+    corpus_scope: Literal["workspace", "platform_b2b"] = Field(
+        default="workspace", description="Corpus the campaign can draw from (platform_b2b gated)"
+    )
+    visibility: Literal["private", "poolable"] = Field(
+        default="private", description="Lead visibility label; 'poolable' is inert until platform phase"
+    )
+
+    @model_validator(mode="after")
+    def _validate_direction_consistency(self) -> CampaignSpec:
+        """AD-5: reject mọi tổ hợp vô nghĩa giữa direction và các field direction-scoped.
+
+        Supply cấm: non-default ``icp_criteria``, ``signal_triggers``, ``intent_tags``
+        (demand-side targeting; post-filter là Story 43.3).
+        Supply ĐƯỢC phép (không guard): ``query`` (free-text feed cho query synthesis,
+        FE form 43.5 dùng), ``location_profile`` (derive từ supply_criteria.locations[0]
+        cho coverage/telemetry, 43.5), ``target_sources`` (escape hatch đã chốt),
+        ``source_budgets`` / ``excluded_sources`` (budget theo adapter).
+        """
+        # Supply cần supply_criteria; demand không được mang nó
+        if self.direction == "supply":
+            if self.supply_criteria is None:
+                raise ValueError("direction='supply' requires supply_criteria")
+            # Supply không dùng ICP demand — trừ khi ICP là default-equivalent (executor cũ build rỗng)
+            if self.icp_criteria != ICPCriteria():
+                raise ValueError(
+                    "direction='supply' must not set non-default icp_criteria"
+                )
+            # Supply không dùng signal/intent demand-side
+            if self.signal_triggers or self.intent_tags:
+                raise ValueError(
+                    "direction='supply' must not set signal_triggers or intent_tags"
+                )
+        else:
+            if self.supply_criteria is not None:
+                raise ValueError(
+                    "supply_criteria is only allowed when direction='supply'"
+                )
+
+        # Pool matching thuộc phase Platform — chưa mở
+        if self.match_mode != "mine":
+            raise ValueError(
+                f"match_mode='{self.match_mode}' is not enabled yet (platform phase)"
+            )
+        # Corpus platform_b2b thuộc phase Platform — chưa mở
+        if self.corpus_scope != "workspace":
+            raise ValueError(
+                f"corpus_scope='{self.corpus_scope}' is not enabled yet (platform phase)"
+            )
+        return self
+
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> CampaignSpec:
         """Accept either a declarative CampaignSpec dict or a frontend CampaignCreateInput dict."""
+        # Dispatch chỉ trên FE-exclusive keys: ``direction``/``supply_criteria``
+        # từ Epic 43 là native CampaignSpec fields — spec-shaped payload mang
+        # chúng phải qua model_validate, không bị hijack sang create_input
+        # (silent-drop spec fields + reject sai). Retro Epic 43 AI-43.1.
         if "icp_config" in payload or "source_budget_config" in payload:
             return cls.from_campaign_create_input(payload)
         return cls.model_validate(payload)
 
     @classmethod
     def from_campaign_create_input(cls, payload: dict[str, Any]) -> CampaignSpec:
-        """Convert frontend CampaignCreateInput shape into internal CampaignSpec."""
+        """Convert frontend CampaignCreateInput shape into internal CampaignSpec.
+
+        Epic 43.5: wire ``direction="supply"`` + ``supply_criteria`` top-level
+        qua FE contract. Direction literal khác vẫn 422; match_mode/corpus_scope/
+        visibility non-default vẫn reject (platform phase chưa mở).
+        """
+        direction = payload.get("direction", "demand")
+        if direction not in ("demand", "supply"):
+            raise ValueError(
+                f"direction must be 'demand' or 'supply', got {direction!r}"
+            )
+        if (
+            payload.get("match_mode", "mine") != "mine"
+            or payload.get("corpus_scope", "workspace") != "workspace"
+            or payload.get("visibility", "private") != "private"
+        ):
+            raise ValueError(
+                "direction-scoped fields are not supported via CampaignCreateInput"
+            )
         icp_config = payload.get("icp_config") or {}
         source_budget_config = payload.get("source_budget_config") or {}
         launch_config = payload.get("launch_config") or {}
+
+        # Supply branch: đọc supply_criteria top-level, bỏ qua ICP demand mapping.
+        # Retro Epic 43 AI-43.2: FE CampaignCreateInput luôn gửi icp_config
+        # zeroed (template label + empty lists) — chỉ reject khi có nội dung
+        # ICP thật, đúng convention icp_criteria == ICPCriteria() của 43.1.
+        if direction == "supply":
+            if _icp_config_has_content(icp_config):
+                raise ValueError(
+                    "direction='supply' must not set non-default icp_criteria"
+                )
+            supply_criteria = SupplyCriteria(**(payload.get("supply_criteria") or {}))
+            location_profile = CampaignSpec._derive_supply_location_profile(
+                supply_criteria.locations
+            )
+            sources_list = [
+                s for s in source_budget_config.get("sources", []) if s
+            ]
+            total_target = int(
+                source_budget_config.get("expected_leads_target", 50) or 50
+            )
+            num_sources = max(1, len(sources_list))
+            per_source_target = min(1000, max(10, total_target // num_sources))
+            budgets: list[SourceBudget] = [
+                SourceBudget(
+                    source_name=src,
+                    max_leads=per_source_target,
+                    priority=1,
+                    auto_unlock=source_budget_config.get(
+                        "auto_unlock_verified_phones", False
+                    ),
+                )
+                for src in sources_list
+            ]
+            return cls(
+                name=payload.get("name", "Campaign"),
+                workspace_id=payload.get("workspace_id", 1),
+                query=payload.get("query") or "",
+                direction="supply",
+                supply_criteria=supply_criteria,
+                source_budgets=budgets,
+                target_sources=list(source_budget_config.get("sources", [])),
+                excluded_sources=[],
+                excluded_identities=payload.get("excluded_identities") or [],
+                max_total_leads=source_budget_config.get(
+                    "expected_leads_target", 50
+                ),
+                location_profile=location_profile,
+                metadata={"launch_config": launch_config},
+            )
 
         # Map ICP fields
         location_profile_raw = icp_config.get("location_profile")
@@ -198,6 +379,13 @@ class CampaignSpec(BaseModel):
         keywords = icp_config.get("keywords") or icp_config.get("target_keywords") or []
         if isinstance(keywords, str):
             keywords = [k.strip() for k in keywords.split(",") if k.strip()]
+
+        # Demand + supply_criteria → conflict (AD-5): branch demand không map
+        # supply_criteria nên phải raise tường minh tại đây
+        if payload.get("supply_criteria") is not None:
+            raise ValueError(
+                "supply_criteria is only allowed when direction='supply'"
+            )
 
         icp_criteria = ICPCriteria(
             target_industries=icp_config.get("target_industries", []),
@@ -244,10 +432,12 @@ class CampaignSpec(BaseModel):
             query_parts.extend(icp_config["locations"][:2])
         base_query = " ".join(query_parts) if query_parts else "Leads Campaign"
 
+        # Demand branch giữ nguyên contract cũ + gắn direction literal
         return cls(
             name=payload.get("name", "Campaign"),
             workspace_id=payload.get("workspace_id", 1),
             query=base_query,
+            direction="demand",
             icp_criteria=icp_criteria,
             intent_tags=icp_config.get("intents", []),
             source_budgets=budgets,
@@ -258,3 +448,20 @@ class CampaignSpec(BaseModel):
             location_profile=location_profile,
             metadata={"launch_config": launch_config},
         )
+
+    @staticmethod
+    def _derive_supply_location_profile(
+        locations: list[str],
+    ) -> LocationProfilePayload | None:
+        """D3: derive location_profile từ supply_criteria.locations[0].
+
+        Chỉ dùng cho preflight coverage/telemetry — resolve free-text VN
+        province về code chuẩn khi match, fallback giữ nguyên text.
+        """
+        if not locations:
+            return None
+        raw = locations[0]
+        from app.services.location_normalize import resolve_city_code
+
+        code = resolve_city_code(raw) or raw
+        return LocationProfilePayload(province_code=code, province_name=raw)
