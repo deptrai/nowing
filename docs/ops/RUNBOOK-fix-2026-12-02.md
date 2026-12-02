@@ -85,12 +85,20 @@ TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55444/nowing_
 AUTH_TYPE=LOCAL .venv/bin/python -m pytest -m integration -q
 ```
 
-Kết quả:
+Kết quả (sau 2 commit `fe6bde7fe` + `790deb75f`):
 - `tests/integration/lead_intelligence` + `tests/integration/lead_batch`: **73 passed, 1 failed**
   - `test_lead_scoring.py::test_lead_score_trend_compared_to_previous_score` — **fail có sẵn trên develop** (đã verify bằng stash, không liên quan fix này). QA xác nhận lại nếu cần.
 - Repro harness QA: `test_qa_repro_bug1_overflow.py`, `test_qa_repro_bug2_credit.py` — pass.
-- Test mới: `test_bug1_contact_overflow_fix.py`, `test_bug2_owner_credit_fix.py`, `test_bug3_assignment_fail_visible.py` — pass.
-- Unit: `tests/unit/lead_intelligence` (300 passed), `tests/unit/services/test_lead_batch_service.py` + `tests/unit/capabilities` (941 passed, 1 skipped pre-existing).
+- Test fix: `test_bug1_contact_overflow_fix.py`, `test_bug2_owner_credit_fix.py`, `test_bug3_assignment_fail_visible.py` — pass.
+- Unit: `tests/unit/lead_intelligence` + `tests/unit/services/test_lead_batch_service.py` + `tests/unit/routes/test_lead_batch_ingest.py` + test gap mới — **330 passed**.
+- Test gap mới: `tests/unit/test_health_redis_visibility.py`, `tests/unit/services/test_lead_batch_pii_cap.py` — **10 passed**.
+
+### Review gap 2026-12-02 (commit `790deb75f`)
+
+3 hạng mục bổ sung sau khi PO review diff `fe6bde7fe`:
+- **Bug 1(b)**: cap plaintext PII (`name`/`title`) 120 ký tự trước khi encrypt — defense in depth cùng migration 250.
+- **Bug 3(b)**: `/health` trả `redis=connected|missing` (ping timeout 2s, không bao giờ raise); orchestrator log `redis=connected|MISSING` lúc init.
+- **Backfill**: `nowing_backend/scripts/backfill_lead_assignments.py` — idempotent, `--dry-run`, `--workspace-id`, `--batch-size`. Chạy tay một lần trong Phase 0.5 để gán 1372 lead tồn đọng của workspace 1.
 
 ## 5. Việc còn lại cho PO/Luis
 
