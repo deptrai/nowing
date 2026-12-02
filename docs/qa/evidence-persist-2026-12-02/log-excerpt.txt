@@ -1,0 +1,15 @@
+305:INFO:app.services.billable_calls:[billable_call] reserve OK user=a4675d4d-b8c2-4054-b657-834ed176e3d9 usage_type=hybrid_llm reserve_micros=216000 (remaining=49782759)
+310:INFO:app.services.billable_calls:[billable_call] reserve OK user=a4675d4d-b8c2-4054-b657-834ed176e3d9 usage_type=hybrid_llm reserve_micros=216000 (remaining=49566759)
+315:INFO:app.services.billable_calls:[billable_call] reserve OK user=a4675d4d-b8c2-4054-b657-834ed176e3d9 usage_type=hybrid_llm reserve_micros=216000 (remaining=49350759)
+320:INFO:app.services.billable_calls:[billable_call] finalize start user=a4675d4d-b8c2-4054-b657-834ed176e3d9 usage_type=hybrid_llm actual=1241 reserved=216000 thread=None
+322:INFO:app.services.billable_calls:[billable_call] finalize user=a4675d4d-b8c2-4054-b657-834ed176e3d9 usage_type=hybrid_llm actual=1241 reserved=216000 → balance=49997518 (remaining=49565518)
+323:INFO:app.services.billable_calls:[billable_call] audit start label=premium usage_type=hybrid_llm user=a4675d4d-b8c2-4054-b657-834ed176e3d9 thread=None total_tokens=258 cost_micros=1241
+324:INFO:app.services.billable_calls:[billable_call] audit row staged label=premium usage_type=hybrid_llm user=a4675d4d-b8c2-4054-b657-834ed176e3d9 thread=None
+325:INFO:app.services.billable_calls:[billable_call] audit commit OK label=premium usage_type=hybrid_llm user=a4675d4d-b8c2-4054-b657-834ed176e3d9 thread=None
+486:INFO:app.services.billable_calls:[billable_call] reserve OK user=a4675d4d-b8c2-4054-b657-834ed176e3d9 usage_type=hybrid_llm reserve_micros=216000 (remaining=49781518)
+491:INFO:app.services.billable_calls:[billable_call] reserve OK user=a4675d4d-b8c2-4054-b657-834ed176e3d9 usage_type=hybrid_llm reserve_micros=216000 (remaining=49565518)
+576:WARNING:app.lead_intelligence.services.micro_extraction_worker:Micro-extraction chunk failed after 2 retries: 
+657:WARNING:app.lead_intelligence.services.micro_extraction_worker:Micro-extraction chunk failed after 2 retries: 
+658:INFO:app.lead_intelligence.services.lead_gen_orchestrator:Auto-assigned 42 of 47 new leads in workspace 1
+659:2026-12-02 12:15:11,648 [PERF] [slow_request] rss=1417.7MB delta=+14.9MB cpu=0.0% threads=75 fds=24 asyncio_tasks=15 gc=(12, 6, 5)
+660:INFO:     100.120.109.68:0 - "POST /api/v1/workspaces/1/campaigns/execute?persist=true&async=false HTTP/1.1" 200 OK

@@ -1,0 +1,56 @@
+{
+  "status": "partial",
+  "total_discovered": 51,
+  "total_deduplicated": 47,
+  "degraded_sources": [
+    "enterprise",
+    "muaban_bds",
+    "muasamcong",
+    "social",
+    "telegram",
+    "websets"
+  ],
+  "table_id": null,
+  "deduplication_summary": {
+    "raw_count": 51,
+    "deduplicated_count": 47,
+    "dnc_suppressed_count": 0,
+    "failed_count": 0,
+    "assignment_status": "assigned",
+    "assigned_count": 42
+  },
+  "execution_time_ms": 27396.46,
+  "source_latency_ms": {
+    "batdongsan": 2265.17,
+    "chotot": 23287.78,
+    "muaban_bds": 614.74,
+    "vn_jobs": 9395.8,
+    "enterprise": 698.53,
+    "muasamcong": 895.9,
+    "social": 699.0,
+    "telegram": 699.44,
+    "shopee": 699.73,
+    "tiktok_shop": 699.78,
+    "news": 699.83,
+    "websets": 735.3
+  },
+  "deduplication_rate": 0.0784,
+  "location_match_metadata": {
+    "matched_count": 47,
+    "outside_count": 0,
+    "threshold": 65.0,
+    "zero_leads_reason": null,
+    "zero_leads_diagnostics": []
+  },
+  "leads_count": 47,
+  "lead_sample_keys": [
+    "source_name",
+    "source_id",
+    "title",
+    "company_name",
+    "primary_phone",
+    "primary_email",
+    "tax_id",
+    "canonical_domain"
+  ]
+}
