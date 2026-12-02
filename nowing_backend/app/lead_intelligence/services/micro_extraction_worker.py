@@ -35,7 +35,12 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_BATCH_SIZE = 5
 _DEFAULT_MAX_CONCURRENCY = 20
-_PER_CALL_TIMEOUT = 2.0
+# Per LLM call, not per chain: the router walks its tiers (gemini_free →
+# vllm/deepseek …) inside one ainvoke, and each hop adds litellm backoff, so a
+# 2.0s budget cut the whole chain even when the first backend answered in
+# ~1.2s (staging drill 2026-12-02). 10s covers a single fast model (~2.3s on
+# cliproxy) plus one tier fallback with backoff.
+_PER_CALL_TIMEOUT = 10.0
 _MAX_RETRIES = 1
 # ponytail: budget per batch, not per call. Approximate; router records actual usage.
 _TOKEN_BUDGET = 4000

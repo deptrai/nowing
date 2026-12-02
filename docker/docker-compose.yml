@@ -11,7 +11,9 @@ name: nowing
 
 services:
   db:
-    image: pgvector/pgvector:pg17
+    build:
+      context: ./postgres
+    image: ${NOWING_POSTGRES_IMAGE:-nowing-postgres:pg17-vector-postgis}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgresql.conf:/etc/postgresql/postgresql.conf:ro

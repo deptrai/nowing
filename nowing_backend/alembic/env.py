@@ -97,6 +97,10 @@ def _fast_forward_fresh_db(connection: Connection) -> bool:
     connection.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))  # pi-lens-ignore: python-sql-injection — static DDL, identifiers are quote-escaped
     connection.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))  # pi-lens-ignore: python-sql-injection — static DDL, identifiers are quote-escaped
     connection.execute(sa.text("CREATE EXTENSION IF NOT EXISTS citext"))  # pi-lens-ignore: python-sql-injection — static DDL, identifiers are quote-escaped
+    # spatial_planning_zones uses Geometry(MULTIPOLYGON, 4326); without postgis
+    # create_all raises UndefinedObjectError before any migration could add it
+    # (migration 208 does, but this path never replays migrations).
+    connection.execute(sa.text("CREATE EXTENSION IF NOT EXISTS postgis"))  # pi-lens-ignore: python-sql-injection — static DDL, identifiers are quote-escaped
     Base.metadata.create_all(bind=connection)
     # Same core indexes migration 0 created (runtime setup_indexes() adds the
     # rest concurrently on app boot).
