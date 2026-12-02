@@ -1,5 +1,6 @@
 """App factory helpers."""
 
+import asyncio
 import contextlib
 import logging
 import time
@@ -57,6 +58,7 @@ from app.routes.auth_routes import (
 )
 from app.routes.chainlens_internal import router as chainlens_internal_router
 from app.routes.dsh import dsh_internal_router, dsh_public_router
+from app.routes.hermes_internal import router as hermes_internal_router
 from app.routes.hybrid_llm_routes import (
     hybrid_internal_router,
     hybrid_public_router,
@@ -520,6 +522,9 @@ app.include_router(anonymous_chat_router)
 # cross-project contract (Epic 47 / Story 20.4).
 app.include_router(chainlens_internal_router, prefix="/v1")
 
+# Internal Hermes DM-quota read for drew's miniapp (Story 6.4).
+app.include_router(hermes_internal_router, prefix="/v1")
+
 # Self-hosted instances route deep-research calls through Nowing Cloud.
 app.include_router(self_host_research_router, prefix="/v1")
 
@@ -541,11 +546,31 @@ app.include_router(crud_router, prefix="/api", tags=["crud"])
 app.include_router(crud_router)
 
 
+async def _redis_health() -> str:
+    """Report Redis liveness for /health; never raise, never hang long."""
+    from app.redis_client import get_redis_client
+
+    try:
+        client = await get_redis_client()
+        await asyncio.wait_for(client.ping(), timeout=2.0)
+        return "connected"
+    except Exception:  # pragma: no mutate — health probe must never raise
+        return "missing"
+
+
 @app.get("/health", tags=["health"])
 @limiter.exempt
 async def health_check():
-    """Lightweight liveness probe exempt from rate limiting."""
-    return {"status": "ok", "build_id": _backend_build_id()}
+    """Lightweight liveness probe exempt from rate limiting.
+
+    Also reports Redis liveness so a missing Redis (which silently disables
+    lead auto-assignment) is visible instead of a bare 200.
+    """
+    return {
+        "status": "ok",
+        "build_id": _backend_build_id(),
+        "redis": await _redis_health(),
+    }
 
 
 @app.get("/ready", tags=["health"])

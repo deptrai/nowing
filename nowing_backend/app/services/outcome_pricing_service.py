@@ -10,7 +10,7 @@ import logging
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import (
@@ -19,8 +19,10 @@ from app.db import (
     OutcomeEvent,
     PricingPlan,
 )
+from app.db.tenant_scope import set_tenant_scope
 from app.schemas.outcome_pricing import PricingPlanUpdate
 from app.services import wallet_credit
+from app.tenant_context import set_request_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,32 @@ ZERO_COST_ACTIONS = {
     "sequence_enroll",
     "prompt_generate",
 }
+
+
+async def _set_outcome_tenant_context(
+    session: AsyncSession,
+    workspace_id: int,
+    client_id: str | None = None,
+    user_id: str | None = None,
+) -> None:
+    """Seed tenant GUCs for outcome_events RLS.
+
+    The policy reads ``app.current_workspace_id`` (not ``app.workspace_id``),
+    so ``set_request_tenant_context`` alone is insufficient: the ContextVar
+    scope covers transactions begun after this call, while the explicit
+    ``set_config`` covers an already-open transaction.
+    """
+    set_tenant_scope(current_workspace_id=workspace_id)
+    await set_request_tenant_context(
+        session,
+        workspace_id=workspace_id,
+        client_id=client_id,
+        user_id=user_id,
+    )
+    await session.execute(
+        text("SELECT set_config('app.current_workspace_id', :v, true)"),
+        {"v": str(workspace_id)},
+    )
 
 
 class OutcomePricingService:
@@ -103,6 +131,12 @@ class OutcomePricingService:
         client_id: str | None = None,
     ) -> OutcomeEvent:
         """Record a qualified meeting booked outcome with atomic wallet debit and BillingEvent."""
+        await _set_outcome_tenant_context(
+            self.session,
+            workspace_id=workspace_id,
+            client_id=client_id,
+            user_id=str(user_id) if user_id else None,
+        )
         # 1. Validate lead exists and belongs to this workspace
         lead_stmt = select(Lead).where(
             Lead.id == lead_id,
@@ -190,6 +224,7 @@ class OutcomePricingService:
 
     async def get_or_create_workspace_plan(self, workspace_id: int) -> PricingPlan:
         """Retrieve existing PricingPlan or create default outcome-based plan."""
+        await _set_outcome_tenant_context(self.session, workspace_id=workspace_id)
         stmt = select(PricingPlan).where(PricingPlan.workspace_id == workspace_id)
         result = await self.session.execute(stmt)
         plan = result.scalar_one_or_none()
@@ -227,6 +262,7 @@ class OutcomePricingService:
         update_data: PricingPlanUpdate,
     ) -> PricingPlan:
         """Update workspace pricing plan configuration."""
+        await _set_outcome_tenant_context(self.session, workspace_id=workspace_id)
         plan = await self.get_or_create_workspace_plan(workspace_id)
 
         if update_data.plan_type is not None:

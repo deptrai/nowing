@@ -331,7 +331,7 @@ export function PdfViewer({ pdfUrl, isPublic = false, toolbarActions }: PdfViewe
 						<Spinner size="md" />
 					</div>
 				) : (
-					<div className="flex flex-col items-center py-4" style={{ gap: `${PAGE_GAP}px` }}> // pi-lens-ignore: ast-grep:inline-styles -- dynamic style
+					<div className="flex flex-col items-center py-4" style={{ gap: `${PAGE_GAP}px` }}> {/* pi-lens-ignore: ast-grep:inline-styles -- dynamic style */}
 						{pageDimsRef.current.map((dims, i) => {
 							const pageNum = i + 1;
 							const scaledWidth = Math.floor(dims.width * scale);

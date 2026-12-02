@@ -13,12 +13,18 @@ from app.db import (
     ExternalChatBindingState,
     NewChatThread,
 )
+from app.tenant_context import set_request_tenant_context
 
 
 async def get_or_create_thread_for_binding(
     session: AsyncSession,
     binding: ExternalChatBinding,
 ) -> NewChatThread:
+    await set_request_tenant_context(
+        session,
+        workspace_id=binding.workspace_id,
+        user_id=str(binding.user_id),
+    )
     if binding.new_chat_thread_id is not None:
         result = await session.execute(
             select(NewChatThread).where(NewChatThread.id == binding.new_chat_thread_id)

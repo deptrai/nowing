@@ -127,6 +127,9 @@ class MemoryErasureService:
 
         deleted_total = 0
         while True:
+            # Re-seed tenant GUCs each batch: the commit below ends the
+            # transaction and drops SET LOCAL values.
+            await set_request_tenant_context(self.session, workspace_id=workspace_id)
             # Select next batch of IDs to delete
             id_stmt = select(Memory.id).where(Memory.workspace_id == workspace_id)
             if source_type:

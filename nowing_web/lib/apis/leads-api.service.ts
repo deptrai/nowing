@@ -153,6 +153,26 @@ class LeadsApiService {
 		);
 	};
 
+	reportInvalidPhone = async (
+		workspaceId: number | string,
+		leadId: string,
+		reason: string
+	): Promise<{
+		refunded: boolean;
+		refund_amount_credits: number | null;
+		message?: string;
+	}> => {
+		return baseApiService.post(
+			`${base(workspaceId)}/leads/${leadId}/report-invalid-phone`,
+			z.object({
+				refunded: z.boolean(),
+				refund_amount_credits: z.number().nullable().optional(),
+				message: z.string().optional(),
+			}),
+			{ body: { reason } }
+		);
+	};
+
 	// Campaign Management APIs (Story 21.15)
 	// 45.1: params page/page_size/include_implicit khớp backend list_campaigns
 	// (trước gửi limit/offset → backend bỏ qua, pagination chết lặng).

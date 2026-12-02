@@ -375,10 +375,13 @@ class BaseApiService {
 	) {
 		return this.request(url, responseSchema, {
 			method: "POST",
+			...options,
+			// Merge headers AFTER options spread so callers can add headers
+			// without dropping the JSON Content-Type.
 			headers: {
 				"Content-Type": "application/json",
+				...(options?.headers ?? {}),
 			},
-			...options,
 			responseType: ResponseType.JSON,
 		});
 	}
@@ -390,10 +393,11 @@ class BaseApiService {
 	) {
 		return this.request(url, responseSchema, {
 			method: "PUT",
+			...options,
 			headers: {
 				"Content-Type": "application/json",
+				...(options?.headers ?? {}),
 			},
-			...options,
 			responseType: ResponseType.JSON,
 		});
 	}
@@ -405,10 +409,11 @@ class BaseApiService {
 	) {
 		return this.request(url, responseSchema, {
 			method: "DELETE",
+			...options,
 			headers: {
 				"Content-Type": "application/json",
+				...(options?.headers ?? {}),
 			},
-			...options,
 			responseType: ResponseType.JSON,
 		});
 	}
@@ -420,10 +425,11 @@ class BaseApiService {
 	) {
 		return this.request(url, responseSchema, {
 			method: "PATCH",
+			...options,
 			headers: {
 				"Content-Type": "application/json",
+				...(options?.headers ?? {}),
 			},
-			...options,
 			responseType: ResponseType.JSON,
 		});
 	}

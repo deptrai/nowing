@@ -148,10 +148,17 @@ class TestLeadGenOrchestrator:
             extract_contact_candidates=MagicMock(return_value=[]),
         )
 
-        with patch.object(
-            orchestrator.registry,
-            "resolve_adapters_for_intent",
-            return_value=[adapter_slow, adapter_fast],
+        with (
+            patch.object(
+                orchestrator.registry,
+                "resolve_adapters_for_intent",
+                return_value=[adapter_slow, adapter_fast],
+            ),
+            patch.object(
+                orchestrator,
+                "_resolve_workspace_owner_id",
+                new=AsyncMock(return_value=uuid4()),
+            ),
         ):
             # Pass timeout=0.1 for fast unit testing execution
             result = await orchestrator.execute_multi_source_lead_gen(

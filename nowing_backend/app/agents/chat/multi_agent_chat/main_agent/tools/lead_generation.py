@@ -67,12 +67,16 @@ def create_multi_source_lead_gen_tool(
             limit: Số leads tối đa (1-200, mặc định 50).
         """
         from app.capabilities.leads.orchestrator_tool import MultiSourceLeadGenTool
+        from app.redis_client import get_redis_client
 
         session = None
         try:
+            redis_client = await get_redis_client()
             async with async_session_maker() as session_:
                 session = session_
-                lead_tool = MultiSourceLeadGenTool(db_session=session)
+                lead_tool = MultiSourceLeadGenTool(
+                    db_session=session, redis=redis_client
+                )
                 result = await lead_tool.execute(
                     workspace_id=workspace_id,
                     query=query,

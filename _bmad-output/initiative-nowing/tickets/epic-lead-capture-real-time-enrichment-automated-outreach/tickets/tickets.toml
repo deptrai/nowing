@@ -1,0 +1,105 @@
+# Epic 23 — Lead Capture, Real-Time Enrichment & Automated Outreach
+
+[[entry]]
+id = 1
+type = "story"
+title = "Asynchronous Scraper Worker Pool"
+description = '''
+- **User Value:** Lead scraping across 15+ Vietnamese platforms runs asynchronously in parallel Celery workers without blocking chat SSE responses, streaming individual leads to the browser matrix via Zero-cache / Redis pub-sub as they are found.
+
+Acceptance criteria (v6):
+- Given: a lead generation prompt requiring multi-source scraping (Batdongsan, Chợ Tốt, TopCV, Masothue),  
+    When: `LeadGenOrchestrator` dispatches scraping tasks,  
+    Then: Celery returns a `job_id` within 100ms and executes workers concurrently across independent worker pools.
+  - Given: active scraping workers discovering leads in real time,  
+    When: any individual worker extracts 5+ leads OR when 3 seconds elapse with buffered leads,  
+    Then: it pushes records directly to Redis Stream `workspace:{id}:leads_stream`, triggering Zero-cache WAL mutation and CSS cell pulse animations in the frontend table without waiting for full job completion.
+  - Given: a scraper encountering Cloudflare anti-bot challenge or HTTP 429 rate limit,  
+    When: consecutive failures reach 3,  
+    Then: the circuit breaker trips for that specific adapter for 10 minutes, logging the incident to `AntiBotEscalation` while remaining adapters continue execution uninterrupted.
+  - Given: a worker process experiencing an unexpected crash (`SIGKILL`/OOM),  
+    When: Celery retries the task (`acks_late=True`),  
+    Then: `ON CONFLICT (workspace_id, value_hmac) DO UPDATE` ensures zero duplicate rows are created in the database.
+'''
+verify = "Celery returns a `job_id` within 100ms and executes workers concurrently across independent worker pools"
+covers = ["R114"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "23-1-asynchronous-scraper-worker-pool"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Official Zalo OA Webhook & ZNS Template Automation Hub"
+description = '''
+- **User Value:** Integrate official Zalo OpenAPI v3 Webhooks and ZNS (Zalo Notification Service) templates, allowing automated verification, instant template messaging, and two-way chat logging directly in Nowing.
+
+Acceptance criteria (v6):
+- Given: an incoming webhook POST from Zalo Official Account server,  
+    When: validated against the workspace app secret using HMAC-SHA256 with timestamp delta <= 300s,  
+    Then: the event is enqueued into `zalo_inbox_events` and acknowledged with `HTTP 200 OK` in < 100ms.
+  - Given: a verified lead with an unlocked Vietnamese mobile number within the valid sending window (08:00–21:30),  
+    When: a user clicks `⚡ Send ZNS`,  
+    Then: Nowing opens the Split-Pane Modal with pre-filled variables, live preview, dispatches via Zalo OpenAPI v3, and records the delivery receipt in `outbound_messages`.
+  - Given: a prospect responding to an outbound Zalo message,  
+    When: Zalo OA fires the `user_send_text` webhook event within the 48h active conversation window,  
+    Then: the lead record status updates to `responded`, and an in-app notification alerts the workspace owner with the prospect's reply.
+'''
+verify = "the event is enqueued into `zalo_inbox_events` and acknowledged with `HTTP 200 OK` in < 100ms"
+covers = ["R31", "R115"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "23-2-official-zalo-oa-webhook-zns-template-automation-h"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Automated VietQR Affiliate Payout Reconciliation"
+description = '''
+- **User Value:** Affiliate partners and agencies receive instantaneous, automated 24/7 bank payouts via VietQR / Napas API as soon as payout requests are approved.
+
+Acceptance criteria (v6):
+- Given: an approved affiliate payout request with valid Napas 24/7 bank account details,  
+    When: admin or automated policy triggers payout execution,  
+    Then: the database locks the row, moves funds to `hold_balance`, calls the gateway API with an idempotent `tx_reference`, and transitions state to `processing`.
+  - Given: a webhook callback confirming bank transfer success,  
+    When: signature and checksum match the gateway secret key,  
+    Then: `hold_balance` is deducted, `total_paid_micros` is credited, `PartnerPayout.status` becomes `completed`, and an automated email receipt with the Napas transaction ID and cryptographic HMAC audit signature is dispatched.
+  - Given: a transient network failure or timeout (Two-Generals problem),  
+    When: the reconciliation background worker runs,  
+    Then: it queries the gateway transaction status API (`GET /transactions/{tx_ref}`) before attempting any retry, preventing duplicate bank payouts.
+'''
+verify = "the database locks the row, moves funds to `hold_balance`, calls the gateway API with an idempotent `tx_reference`, and transitions state to `processing`"
+covers = ["R32", "R116"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "23-3-automated-vietqr-affiliate-payout-reconciliation"
+
+[[entry]]
+id = 4
+type = "story"
+title = "PostgreSQL Row-Level Security (RLS) & Table Partitioning for Multi-Million Lead Scale"
+description = '''
+- **User Value:** High-performance database infrastructure capable of handling millions of scraped leads across multi-tenant workspaces with sub-10ms query latency and strict tenant isolation.
+
+Acceptance criteria (v6):
+- Given: a database connection with tenant session variable set to `app.current_workspace_id = '1'`,  
+    When: executing `SELECT * FROM leads`,  
+    Then: PostgreSQL engine-level RLS strictly filters out rows belonging to any other `workspace_id`, even in raw SQL queries.
+  - Given: a partitioned `leads` table containing over 5,000,000 lead records,  
+    When: executing workspace-scoped filter and search queries,  
+    Then: `EXPLAIN ANALYZE` confirms partition pruning eliminates unneeded partitions, maintaining p95 query response time under 15ms.
+  - Given: an active production database,  
+    When: applying partition migration,  
+    Then: shadow table creation, dual-write triggers, and batched backfill migrate records with zero table locking and zero downtime.
+'''
+verify = "PostgreSQL engine-level RLS strictly filters out rows belonging to any other `workspace_id`, even in raw SQL queries"
+covers = ["R67", "R117"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "23-4-postgresql-row-level-security-rls-table-partitioni"
+

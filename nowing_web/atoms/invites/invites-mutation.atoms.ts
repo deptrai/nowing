@@ -1,5 +1,6 @@
 import { atomWithMutation } from "jotai-tanstack-query";
 import { toast } from "sonner";
+import { translateToast } from "@/lib/i18n-toast";
 import type {
 	AcceptInviteRequest,
 	CreateInviteRequest,
@@ -22,11 +23,11 @@ export const createInviteMutationAtom = atomWithMutation(() => ({
 		queryClient.invalidateQueries({
 			queryKey: cacheKeys.invites.all(variables.workspace_id.toString()),
 		});
-		toast.success("Invite created successfully");
+		toast.success(translateToast("team.invite_created_toast"));
 	},
 	onError: (error: Error) => {
 		console.error("Error creating invite:", error);
-		toast.error("Failed to create invite");
+		toast.error(translateToast("team.invite_create_failed"));
 	},
 }));
 
@@ -42,11 +43,11 @@ export const updateInviteMutationAtom = atomWithMutation(() => ({
 		queryClient.invalidateQueries({
 			queryKey: cacheKeys.invites.all(variables.workspace_id.toString()),
 		});
-		toast.success("Invite updated successfully");
+		toast.success(translateToast("team.invite_updated_toast"));
 	},
 	onError: (error: Error) => {
 		console.error("Error updating invite:", error);
-		toast.error("Failed to update invite");
+		toast.error(translateToast("team.invite_update_failed"));
 	},
 }));
 
@@ -62,11 +63,11 @@ export const deleteInviteMutationAtom = atomWithMutation(() => ({
 		queryClient.invalidateQueries({
 			queryKey: cacheKeys.invites.all(variables.workspace_id.toString()),
 		});
-		toast.success("Invite deleted successfully");
+		toast.success(translateToast("team.invite_deleted_toast"));
 	},
 	onError: (error: Error) => {
 		console.error("Error deleting invite:", error);
-		toast.error("Failed to delete invite");
+		toast.error(translateToast("team.invite_delete_failed"));
 	},
 }));
 
@@ -80,10 +81,10 @@ export const acceptInviteMutationAtom = atomWithMutation(() => ({
 	},
 	onSuccess: () => {
 		queryClient.invalidateQueries({ queryKey: cacheKeys.workspaces.all });
-		toast.success("Invite accepted successfully");
+		toast.success(translateToast("team.invite_accepted_toast"));
 	},
 	onError: (error: Error) => {
 		console.error("Error accepting invite:", error);
-		toast.error("Failed to accept invite");
+		toast.error(translateToast("team.invite_accept_failed"));
 	},
 }));

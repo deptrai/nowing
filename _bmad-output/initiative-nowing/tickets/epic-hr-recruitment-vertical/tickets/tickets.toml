@@ -1,0 +1,302 @@
+# Epic 12 — HR/Recruitment Vertical
+
+[[entry]]
+id = 0
+type = "story"
+title = "ToS & Legal Review"
+description = '''
+To confirm ToS and legal classification for VietnamWorks, TopCV, and ITviec,, để we do not build or launch a non-compliant pilot.
+
+Acceptance criteria (v6):
+- Given: the source list, When: ToS review is performed, Then: each source's automated access / commercial use status is documented in `_bmad-output/planning-artifacts/legal/`.
+- Given: the pilot design, When: legal counsel reviews, Then: an opinion exists confirming Nowing is not classified as an "employment service provider" / "môi giới việc làm".
+- Given: a source is blocked by ToS or legal, When: the decision is made, Then: that source is removed from the default `sources` list and the implementation plan is updated.
+- Given: legal approval, When: the pilot launches, Then: public messaging clearly positions Nowing as a research/memory layer, not a job board/ATS/intermediary.
+
+_Kỹ thuật (không phải AC):_ No code. Output: legal review memo + ToS decision log.
+
+> ✅ **Completed 2026-08-08.** Legal counsel approved all 3 sources (VietnamWorks, TopCV, ITviec). Nowing confirmed not classified as employment service provider. See `legal/tos-legal-epic-12-hr-vertical-2026-08-05.md` (closed) and `legal/tos-review-memo-epic-12-2026-08-08.md` (analysis). Epic 12 P0 unblocked — Stories 12.1-12.5 may proceed.
+
+_FR-43..FR-47 · NFR-11 · OQ-8 · AD-26_
+'''
+verify = "each source's automated access / commercial use status is documented in `_bmad-output/planning-artifacts/legal/`"
+covers = ["R13", "R90"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-0-tos-legal-review"
+
+[[entry]]
+id = 1
+type = "story"
+title = "VietnamWorks Scraper"
+description = '''
+To search VietnamWorks job postings via the public API,, để i can source live job data into my Nowing workspace.
+
+Acceptance criteria (v6):
+- Given: a query + optional city filter, When: `vietnamworks.scrape` runs, Then: it calls `POST https://ms.vietnamworks.com/job-search/v1.0/search` no-auth and returns typed `JobItem`.
+- Given: the response, When: parsed, Then: it maps: `jobId`, `jobTitle`, `companyName`, `workingLocations`, `salaryMin/Max`, `salaryCurrency`, `salaryPeriodId`, `jobDescription`, `jobRequirement`, `jobFunction`, `yearsOfExperience`, `createdOn`, `approvedOn`, `typeWorkingId`, `expiredOn`, `isActive`.
+- Given: pagination, When: `hitsPerPage` (max 100) and `page` are set, Then: the scraper iterates correctly and respects rate-limit (429) with backoff and circuit-breaker.
+- Given: the capability is built, When: registered, Then: it appears in billing (`BillingUnit.VIETNAMWORKS_JOB`), capability registry, MCP, and REST routes.
+- Given: upstream schema changes, When: detected, Then: golden fixture regression tests fail before deployment.
+
+_Kỹ thuật (không phải AC):_ `app/capabilities/vietnamworks/scrape/` (Apache-2.0 executor/definition/schemas) + `app/proprietary/platforms/vietnamworks/` (BSL 1.1 fetcher nếu cần HTML fallback). ToS review là hard gate.
+
+_FR-43 · AD-3 · AD-16 · AD-22 · `technical-spike-vietnamworks-api-2026-08-05.md`._
+'''
+verify = "it calls `POST https://ms.vietnamworks.com/job-search/v1.0/search` no-auth and returns typed `JobItem`"
+covers = ["R9"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-1-vietnamworks-scraper"
+
+[[entry]]
+id = 2
+type = "story"
+title = "TopCV Scraper"
+description = '''
+To search TopCV job postings,, để i can access the largest local Vietnamese job board.
+
+Acceptance criteria (v6):
+- Given: a query + optional city filter, When: `topcv.scrape` runs, Then: it fetches TopCV search and detail pages.
+- Given: a Cloudflare/anti-bot challenge, When: encountered, Then: the scraper uses warmed browser/headless/proxy and returns `degraded=true` with reason on block.
+- Given: a successful fetch, When: parsed, Then: it returns typed `JobItem` with title, company, location, salary (if visible), JD, requirements, skills, post date.
+- Given: the capability is built, When: registered, Then: it appears in billing (`BillingUnit.TOPCV_JOB`), capability registry, MCP, and REST routes.
+
+_Kỹ thuật (không phải AC):_ `app/proprietary/platforms/topcv/` (BSL 1.1 fetcher/parser/anti-bot) + `app/capabilities/topcv/scrape/` (Apache-2.0 capability). Anti-bot POC là hard gate; không merge trước khi POC pass.
+
+_FR-44 · AD-3 · AD-16 · AD-19 · AD-23 · `technical-spike-topcv-itviec-2026-08-05.md`._
+'''
+verify = "it fetches TopCV search and detail pages"
+covers = ["R10", "R151"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-2-topcv-scraper"
+
+[[entry]]
+id = 3
+type = "story"
+title = "ITviec Scraper"
+description = '''
+To search ITviec job postings,, để i can monitor IT/AI hiring trends.
+
+Acceptance criteria (v6):
+- Given: a query, When: `itviec.scrape` runs, Then: it fetches `https://itviec.com/it-jobs/{query}` (server-rendered HTML, no CAPTCHA in spike).
+- Given: the list page, When: parsed, Then: it extracts 20 job cards per page via selectors `job-card ipt-2`, `h3/a`, `employer-name`.
+- Given: a detail page, When: parsed, Then: it extracts title, company, location, work mode, posted time, skills, job domain, JD.
+- Given: salary is hidden, When: displayed as `Sign in to view salary`, Then: salary is parsed from title when possible or marked low-confidence.
+- Given: the capability is built, When: registered, Then: it appears in billing (`BillingUnit.ITVIEC_JOB`), capability registry, MCP, and REST routes.
+- Given: ITviec server trả về 403 anti-bot challenge, 5xx error, hoặc detail page selectors không còn match, When: scraper chạy, Then: nó trả `degraded=true` với `degradation_reason: anti_bot`/`parse_failed` và không retry vô hạn.
+
+_Kỹ thuật (không phải AC):_ `app/proprietary/platforms/itviec/` (BSL 1.1 fetcher/parser) + `app/capabilities/itviec/scrape/` (Apache-2.0 capability). Rate-limit + user-agent rotation + circuit-breaker.
+_FR-45 · AD-3 · AD-16 · AD-23 · `technical-spike-topcv-itviec-2026-08-05.md`._
+'''
+verify = "it fetches `https://itviec.com/it-jobs/{query}` (server-rendered HTML, no CAPTCHA in spike)"
+covers = ["R11"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-3-itviec-scraper"
+
+[[entry]]
+id = "4a"
+type = "story"
+title = "Vietnam Job Listing Normalization"
+description = '''
+The Vietnamese job market data from multiple sources normalized into a common schema,, để downstream deduplication and indexing can work on a single shape.
+
+Acceptance criteria (v6):
+- Given: a query and optional filters (`location`, `salaryMin/Max`, `employmentType`, `experienceYears`), When: `vn_jobs.aggregate` is called, Then: it fan-outs to `vietnamworks.scrape`, `topcv.scrape`, `itviec.scrape` (default all 3; source list configurable; `maxItemsPerSource` and `maxPages` caps enforced).
+- Given: results from multiple sources, When: normalized, Then: they map to `VnJobAggregatedListing` with `salary`, `location`, `employment_type`, `experience`, `posted_at`, and `source` fields.
+- Given: a source fails or is blocked by anti-bot, When: aggregation completes, Then: it returns `degraded=true` with `degradation_reasons` drawn from `{SOURCE_FAILED, ANTI_BOT, RATE_LIMIT, PARTIAL_DATA}` and `degraded_source_ids`; successful source listings are still normalized.
+'''
+verify = "it fan-outs to `vietnamworks.scrape`, `topcv.scrape`, `itviec.scrape` (default all 3; source list configurable; `maxItemsPerSource` and `maxPages` caps enforced)"
+covers = ["R12"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-4a-vietnam-job-listing-normalization"
+
+[[entry]]
+id = "4b"
+type = "story"
+title = "Vietnam Job Deduplication, Confidence & Conflict Detection"
+description = '''
+Duplicate job listings merged and conflicts surfaced,, để the agent presents a trustworthy single answer with source transparency.
+
+Acceptance criteria (v6):
+- Given: normalized listings, When: deduplicated, Then: it matches by `company` + `title` + `location` + `posted_at` (±3 days) across sources; fuzzy title matching uses Jaro-Winkler ≥ 0.85 and location normalization uses `app/services/location_normalize/`.
+- Given: two listings matched with salary difference ≤ 10%, When: compared, Then: `confidence_score ≥ 0.8` and `salary_consistency_score = stable`; the aggregated record is kept as a single record with `metadata.source_count` and `metadata.confidence_score`.
+- Given: two listings matched with salary difference > 20% or location mismatch, When: compared, Then: it sets `conflict_flag = SALARY_MISMATCH` or `LOCATION_MISMATCH`, lowers `confidence_score` to 0.5–0.7, and preserves both source records so `chainlens-research` can display conflict metadata.
+'''
+verify = "it matches by `company` + `title` + `location` + `posted_at` (±3 days) across sources; fuzzy title matching uses Jaro-Winkler ≥ 0.85 and location normalization uses `app/services/location_normalize/`"
+covers = ["R151", "R9", "R10", "R11", "R12", "R13"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-4b-vietnam-job-deduplication-confidence-conflict-dete"
+
+[[entry]]
+id = "4c"
+type = "story"
+title = "PII Redaction for Job Data Chunks"
+description = '''
+Personal information removed from job descriptions before storage or ingest,, để nowing does not retain unconsented PII.
+
+Acceptance criteria (v6):
+- Given: PII (phone, email, person names) is found in `job_description` or `job_requirement`, When: chunks are built, Then: AD-25 redaction is applied before any data is sent to `chainlens-research` or stored in `Memory`.
+- Given: redaction completes, When: the chunk is persisted or sent, Then: it contains only masked/dropped PII and audit stats log counts (not values).
+'''
+verify = "AD-25 redaction is applied before any data is sent to `chainlens-research` or stored in `Memory`"
+covers = ["R151", "R9", "R10", "R11", "R12", "R13"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-4c-pii-redaction-for-job-data-chunks"
+
+[[entry]]
+id = "4d"
+type = "story"
+title = "Job Chunks Ingest to chainlens-research"
+description = '''
+Normalized, deduplicated, redacted job listings handed off to `chainlens-research` reliably,, để the research index stays fresh without building a local corpus.
+
+Acceptance criteria (v6):
+- Given: the aggregator has normalized listings, When: `to_chunks()` is called, Then: each listing becomes a `Chunk` with `metadata.source: 'nowing_scraper'`, `sourceId` (stable: `sha256(company|title|location|posted_at)`), `domain`, `fetchedAt`, `contentType: 'job'`, `salary`, `confidence_score`, `salary_consistency_score`, and `conflict_flags`.
+- Given: a `Chunk[]` batch, When: `NowingIngestService.ingest()` is called, Then: it calls `POST /v1/ingest/scraper` on `chainlens-research` with service auth, `workspace_id`, and the batch; it returns `ingestJobId` and stores the job mapping in Nowing Postgres.
+- Given: `chainlens-research` returns `5xx` or times out, When: `NowingIngestService.ingest()` is called, Then: it retries with exponential backoff (max 3 attempts) and stores the failed batch in a dead-letter queue; after max retries it marks the job `failed` and emits a `chainlens_ingest_failed` counter.
+'''
+verify = "each listing becomes a `Chunk` with `metadata.source: 'nowing_scraper'`, `sourceId` (stable: `sha256(company|title|location|posted_at)`), `domain`, `fetchedAt`, `contentType: 'job'`, `salary`, `confidence_score`, `salary_consistency_score`, and `conflict_flags`"
+covers = ["R151", "R9", "R10", "R11", "R12", "R13"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-4d-job-chunks-ingest-to-chainlens-research"
+
+[[entry]]
+id = "4e"
+type = "story"
+title = "Vietnam Job Aggregator Exposure"
+description = '''
+To call the job aggregator from chat, MCP, and REST,, để i can ask job market questions anywhere I work.
+
+Acceptance criteria (v6):
+- Given: the aggregator is exposed, When: called via REST, MCP (`nowing_vn_jobs_aggregate`), or chat agent, Then: it returns `VnJobAggregateOutput { items: VnJobAggregatedListing[], degraded, degradationReasons, sourceBreakdown, costMicros, ingestJobId }`; it does not query a local Nowing search corpus.
+- Given: `to_chunks()` produces a `Chunk[]`, When: the batch is sent to `chainlens-research`, Then: each `Chunk` conforms to the canonical schema and `source` enum defined in `chainlens-research` Story 47-1 (FR-62, AD-35); if `chainlens-research` rejects a chunk for schema violation, `NowingIngestService` logs the first failing chunk and fails the batch.
+'''
+verify = "it returns `VnJobAggregateOutput { items: VnJobAggregatedListing[], degraded, degradationReasons, sourceBreakdown, costMicros, ingestJobId }`; it does not query a local Nowing search corpus"
+covers = ["R28"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-4e-vietnam-job-aggregator-exposure"
+
+[[entry]]
+id = 5
+type = "story"
+title = "PII Redaction for Job Data"
+description = '''
+Job postings to be scanned for personal information before storage,, để nowing does not accidentally retain candidate PII.
+
+Acceptance criteria (v6):
+- Given: `job_description` / `job_requirement` from any source, When: PII redaction runs, Then: it detects Vietnamese phone numbers and email addresses via regex.
+- Given: person names in JD text, When: detected, Then: it flags via NER/heuristic and masks or drops the field.
+- Given: detected PII, When: logged, Then: only counts are recorded (no values).
+- Given: redaction runs, When: storing to memory, Then: the full raw JD is not stored unredacted.
+- Given: redaction regex thiếu pattern số điện thoại Việt Nam hoặc input JD rỗng, When: PII redaction chạy, Then: nó trả `invalid`/`empty` và raw JD không được lưu unredacted.
+
+_Kỹ thuật (không phải AC):_ Shared PII pipeline in `app/services/pii/` or inside jobs aggregator. Unit tests for representative samples from VietnamWorks, TopCV, ITviec.
+_FR-47 · NFR-11 · OQ-3 · `feature-brief-hr-vertical-vietnam-2026-08-05.md`._
+
+> **Boundary note (2026-08-10):** Epic 12 outputs are research/job-market data with PII redaction. They are not reused as lead-enrichment contact data for Epic 21. Lead gen uses separate data sources and a separate PII/consent policy (SCP `sprint-change-proposal-nowing-ai-gen-lead-positioning-2026-08-10.md`).
+'''
+verify = "it detects Vietnamese phone numbers and email addresses via regex"
+covers = ["R13", "R90"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-5-pii-redaction-for-job-data"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Saved Searches"
+description = '''
+To save complex search queries and auto-run them on schedule,, để i always have fresh results without manual work.
+
+Acceptance criteria (v6):
+- Given: a search query with filters, When: saved, Then: it persists with `schedule: 'daily' | 'weekly' | 'none'`, `timezone`, and `enabled` flag; it appears in my saved searches list.
+- Given: a saved search with `schedule='daily'`, When: the automation scheduler triggers at the configured time (default 00:00 UTC), Then: it runs as an Epic 6 automation via `RunService` and emits a run record.
+- Given: run N and run N+1 complete, When: delta is computed, Then: `new_items = source_ids in run N+1 not present in run N` (by `sourceId`); `removed_items` and `changed_items` are also tagged.
+- Given: `new_items > 0`, When: the run completes, Then: a notification is delivered via the configured channel (in-app, email, Telegram) with a link to the saved search and a summary count.
+- Given: the saved search run fails or returns `degraded=true`, When: it completes, Then: the notification states the failure/degraded state and `degradation_reasons`, and the next scheduled run still fires unless `enabled=false`.
+
+**Validation:**
+- Unit test: `test_saved_search_crud.py` — create/update/delete saved searches
+- Integration test: `test_saved_search_schedule.py` — scheduled execution works
+- Integration test: `test_saved_search_delta.py` — delta calculation correct
+
+_AD-33 (Generic Alert Engine — Saved Search AlertRule template)._
+'''
+verify = "it persists with `schedule: 'daily' | 'weekly' | 'none'`, `timezone`, and `enabled` flag; it appears in my saved searches list"
+covers = ["R151", "R9", "R10", "R11", "R12", "R13"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-6-saved-searches"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Job Market Alerts"
+description = '''
+To receive alerts when new postings match my criteria,, để i don't have to manually re-run searches every day.
+
+Acceptance criteria (v6):
+- Given: a saved job search with filters (title, location, salary range), When: a new posting matches, Then: I receive an in-app notification.
+- Given: an alert is triggered, When: I click it, Then: I see the new matching results.
+- Given: multiple alerts, When: viewed, Then: they are grouped by search query with match count.
+- Given: saved job search bị xóa hoặc source scraper trả về `degraded=true` với không có posting mới, When: alert job chạy, Then: nó skip alert, log `search_missing`/`degraded_source`, và scheduler tiếp tục.
+**Validation:**
+- Unit test: `test_job_alert_matching.py` — new posting triggers alert
+- Integration test: `test_job_alert_notification.py` — notification delivered
+
+_AD-33 (Generic Alert Engine — AlertRule template, `new_items` diff strategy)._
+'''
+verify = "I receive an in-app notification"
+covers = ["R151", "R9", "R10", "R11", "R12", "R13"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-9-job-market-alerts"
+
+[[entry]]
+id = 10
+type = "story"
+title = "LinkedIn Public Guest Jobs & Headcount Growth Signals"
+description = '''
+To scrape job listings via LinkedIn Public Guest API (`seeMoreJobPostings`) without login and track hiring velocity,, để i can identify expanding companies and source high-level candidates.
+
+Acceptance criteria (v6):
+- Given: search criteria (keyword, location `geoId`, time filter `f_TPR`), When: `LinkedInGuestScraper.search_jobs()` runs, Then: it fetches HTML fragments from `seeMoreJobPostings/search` using rotating residential proxies (`socks5h://` with remote DNS resolution) and token-bucket rate limit $\le 25$ req/min/IP without requiring user credentials.
+- Given: raw HTML chunks, When: `selectolax` parser processes `data-entity-urn="urn:li:jobPosting:<id>"` with semantic fallback selectors, Then: it extracts `title`, `company_name`, `company_slug`, `location`, `posted_at`, and `salary` into `linkedin_jobs` with unique constraint on `job_id`.
+- Given: recruiter/contact information inside job descriptions, When: persisted, Then: it runs through `app/canonical/services/canonical_pii.py` to redact personal emails/phones before vector embedding generation (`vector(1536)`).
+- Given: new jobs for a target company, When: ingested, Then: `linkedin_companies.active_jobs_count` is updated and `hiring_velocity_30d` is recomputed.
+- Given: HTTP 429 or 302 Authwall challenge, When: encountered, Then: it triggers exponential backoff jitter with proxy rotation.
+- Given: an AI Agent session, When: calling `linkedin_search_jobs(query, location, limit)`, Then: matched job postings with company metrics are returned.
+
+**Validation & Testing:**
+- Unit test: `test_linkedin_guest.py` (Hermetic `selectolax` parsing on golden HTML fixtures, 429 backoff).
+- Drift Canary: Periodic 6-hour test verifying selector validity against LinkedIn public guest endpoint.
+
+_AD-LI-1 · AD-LI-2 · AD-LI-3 · AD-LI-5 · Governed by `architecture-linkedin-b2b-2026-08-15`_
+'''
+verify = "it fetches HTML fragments from `seeMoreJobPostings/search` using rotating residential proxies (`socks5h://` with remote DNS resolution) and token-bucket rate limit $\\le 25$ req/min/IP without requiring user credentials"
+covers = ["R151", "R9", "R10", "R11", "R12", "R13"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-10-linkedin-public-guest-jobs-headcount-growth-signal"
+

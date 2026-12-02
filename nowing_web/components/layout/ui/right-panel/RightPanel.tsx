@@ -284,7 +284,7 @@ export function RightPanel({ showTopBorder = false, disabled = false }: RightPan
 						showTopBorder && "border-t"
 					)}
 				>
-					<div style={{ width: targetWidth }} className="flex h-full min-h-0 flex-col"> // pi-lens-ignore: ast-grep:inline-styles -- dynamic panel width for drag-resize
+					<div style={{ width: targetWidth }} className="flex h-full min-h-0 flex-col"> {/* pi-lens-ignore: ast-grep:inline-styles -- dynamic panel width for drag-resize */}
 						<div className="relative flex-1 min-h-0 overflow-hidden">
 							{effectiveTab === "report" && reportOpen && (
 								<div className="h-full flex flex-col">

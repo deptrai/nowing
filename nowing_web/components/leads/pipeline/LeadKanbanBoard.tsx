@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import type { LeadPipelineStage } from "@/contracts/types/lead-pipeline.types";
 import type { Lead } from "@/contracts/types/leads.types";
 import { leadPipelineApiService } from "@/lib/apis/lead-pipeline-api.service";
@@ -462,14 +463,19 @@ export const LeadKanbanBoard: React.FC<LeadKanbanBoardProps> = ({ workspaceId })
 
 	const handleBatchAutoAssign = async () => {
 		const unassigned = leads.filter((l) => !l.assigned_to_user_id).map((l) => l.id);
-		if (unassigned.length === 0) return;
+		if (unassigned.length === 0) {
+			toast.info("Tất cả leads đã được phân bổ.");
+			return;
+		}
 
 		try {
 			setIsAssigning(true);
 			await leadPipelineApiService.batchAssignLeads(workspaceId, unassigned);
 			await loadData();
+			toast.success(`Đã phân bổ ${unassigned.length} lead theo vòng luân phiên.`);
 		} catch (err) {
 			console.error("Batch assignment failed", err);
+			toast.error("Phân bổ thất bại. Vui lòng thử lại.");
 		} finally {
 			setIsAssigning(false);
 		}

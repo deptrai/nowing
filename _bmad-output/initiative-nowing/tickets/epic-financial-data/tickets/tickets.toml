@@ -1,0 +1,60 @@
+# Epic 15 — Financial Data
+
+[[entry]]
+id = 1
+type = "story"
+title = "CafeF Financial Data Integration"
+description = '''
+Stock prices, financial statements, and market news from CafeF,, để i can analyze company fundamentals via the Nowing chat agent.
+
+Acceptance criteria (v6):
+- Given: CafeF unofficial API is connected, When: a user queries a stock symbol, Then: current price, OHLCV, and key ratios are fetched.
+- Given: financial statements are fetched, When: normalized to `Chunk[]`, Then: each chunk has `metadata.source: 'nowing_scraper'`, `sourceId` (stable per symbol + statement type + period), `domain: 'cafef.vn'`, `fetchedAt`, `contentType`, and the statement data (balance sheet, income statement, cash flow).
+- Given: market news is fetched, When: the batch is ready, Then: it is ingested into `chainlens-research` via `NowingIngestService`.
+- Given: the user queries financial data, When: the chat agent calls `chainlens-research` `POST /api/v1/search`, Then: it returns indexed CafeF data with citations.
+- Given: data is fetched, When: rate limit approached (20 req/min), Then: requests are throttled gracefully and a `degraded` flag is set if throttling exceeds a configurable timeout.
+- Given: `chainlens-research` is unavailable, When: `NowingIngestService.ingest()` is called, Then: it retries and, after max retries, stores the batch in a dead-letter queue and returns `ingestJobId: null` with `degraded=true`.
+
+**Validation:**
+- Integration test: `test_cafef_api_connection.py` — API responds correctly
+- Unit test: `test_cafef_financial_parsing.py` — financial statements parsed accurately
+- Rate limit test: `test_cafef_throttling.py` — graceful throttling
+- Integration test: `test_cafef_to_chainlens.py` — `POST /v1/ingest/scraper` called
+
+_AD-34 · AD-35 · Method: Unofficial public API (no auth needed)_
+'''
+verify = "current price, OHLCV, and key ratios are fetched"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "15-1-cafef-financial-data-integration"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Vietstock Deep Financials"
+description = '''
+Comprehensive financial data from Vietstock (3000+ companies, 130K+ statements),, để i can perform historical analysis and cross-company comparison.
+
+Acceptance criteria (v6):
+- Given: Vietstock scraper is authenticated, When: a company is queried, Then: 20+ years of historical data are fetched.
+- Given: financial ratios are extracted, When: normalized to `Chunk[]`, Then: P/E, P/B, ROE, ROA are stored as comparable numeric values in `content` and `metadata.ratios`.
+- Given: Vietstock data conflicts with CafeF for the same symbol and period, When: both source `Chunk[]` are produced, Then: each chunk is sent with the same canonical `sourceId` (e.g. normalized `symbol + statement + period`) and `metadata.conflict_flags` and `metadata.source_count` so `chainlens-research` canonical index handles cross-source merge; Nowing does not merge them locally.
+- Given: a batch of Vietstock `Chunk[]`, When: `NowingIngestService.ingest()` is called, Then: it calls `POST /v1/ingest/scraper` and returns `ingestJobId`.
+- Given: the cookie-based session expires, When: the scraper detects `401/403`, Then: it refreshes the cookie and retries once; if refresh fails, it marks `degraded=true` with `degradation_reason: AUTH_REFRESH_FAILED`.
+
+**Validation:**
+- Integration test: `test_vietstock_auth.py` — cookie refresh works
+- Unit test: `test_vietstock_ratio_normalization.py` — ratios comparable across companies
+- Integration test: `test_vietstock_chainlens_feed.py` — chunks sent to `chainlens-research`
+
+_AD-34 · AD-35 · AD-24 (cross-source sourceId convention)_
+'''
+verify = "20+ years of historical data are fetched"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "15-2-vietstock-deep-financials"
+

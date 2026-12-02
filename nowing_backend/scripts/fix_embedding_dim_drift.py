@@ -12,8 +12,8 @@ This script:
   1. Alters config-derived embedding columns to the configured dimension.
      Old-dim vectors cannot be re-cast, so they are nulled first
      (``USING NULL``) — rows themselves are preserved.
-  2. Re-embeds affected rows with the configured model via its real endpoint
-     (``EMBEDDING_BASE_URL`` / ollama ``/api/embed``), so nothing is left
+  2. Re-embeds affected rows via ``config.embedding_model_instance``
+     (the configured provider — ollama, openrouter, ...), so nothing is left
      unsearchable. Encrypted memories (``key_id IS NOT NULL``) are skipped —
      their content is ciphertext.
   3. Drops and recreates the HNSW index per altered column (preserving the
@@ -26,16 +26,14 @@ Idempotent: columns already at the configured dim are skipped.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
-
-import httpx
 
 sys.path.insert(0, ".")
 
 from sqlalchemy import text
 
 from app.config import config
-from app.config.embedding_settings import resolve_embedding_base_url
 from app.db import async_session_maker
 
 # table -> dict(src_col, index, index_where, not_null, extra_null_filter)
@@ -88,15 +86,7 @@ async def _current_dim(session, table: str) -> int | None:
     ).scalar_one_or_none()
 
 
-def _ollama_model_name(embedding_model: str) -> str:
-    # litellm://ollama/nomic-embed-text -> nomic-embed-text
-    return embedding_model.removeprefix("litellm://").split("/", 1)[-1]
-
-
-async def _reembed(
-    session, client: httpx.AsyncClient, base_url: str, model: str, table: str, spec: dict,
-    ids: list,
-) -> int:
+async def _reembed(session, table: str, spec: dict, ids: list) -> int:
     src = spec["src_col"]
     rows = (
         await session.execute(
@@ -109,13 +99,10 @@ async def _reembed(
     ).all()
     for i in range(0, len(rows), EMBED_BATCH):
         batch = rows[i : i + EMBED_BATCH]
-        r = await client.post(
-            f"{base_url}/api/embed",
-            json={"model": model, "input": [str(row[1])[:8000] for row in batch]},
-            timeout=120,
+        vecs = await config.embedding_model_instance.aembed_batch(
+            [str(row[1])[:8000] for row in batch]
         )
-        r.raise_for_status()
-        for (rid, _), vec in zip(batch, r.json()["embeddings"], strict=True):
+        for (rid, _), vec in zip(batch, vecs, strict=True):
             await session.execute(
                 text(f"UPDATE {table} SET embedding = CAST(:v AS vector) WHERE id = :id"),
                 {"v": "[" + ",".join(map(str, vec)) + "]", "id": rid},
@@ -127,14 +114,18 @@ async def _reembed(
 async def main() -> None:
     target_dim = config.embedding_model_instance.dimension
     embedding_model = config.EMBEDDING_MODEL or ""
-    base_url = resolve_embedding_base_url()
-    print(f"configured model={embedding_model} dim={target_dim} base_url={base_url}")
+    print(f"configured model={embedding_model} dim={target_dim}")
+
+    # FORCE_REEMBED=1: re-embed even when dims already match — needed when the
+    # model changed but emitted the same dimension (vectors are in the old
+    # model's space and silently wrong otherwise).
+    force_reembed = os.environ.get("FORCE_REEMBED", "").lower() in ("1", "true", "yes")
 
     async with async_session_maker() as session:
         altered: dict[str, list] = {}
         for table, spec in TARGETS.items():
             cur = await _current_dim(session, table)
-            if cur is None or cur == target_dim:
+            if cur is None or (cur == target_dim and not force_reembed):
                 print(f"  {table}: {'no column' if cur is None else f'already {target_dim}'} — skip")
                 continue
             # Snapshot rows that HAVE embeddings — only those get re-embedded.
@@ -146,6 +137,10 @@ async def main() -> None:
                     )
                 ).all()
             ]
+            if cur == target_dim:
+                print(f"  {table}: dim already {target_dim}, force re-embed ({len(ids)} embedded rows)")
+                altered[table] = ids
+                continue
             print(f"  {table}: {cur} -> {target_dim} ({len(ids)} embedded rows)")
             await session.execute(text(f'DROP INDEX IF EXISTS "{spec["index"]}"'))
             if spec["not_null"]:
@@ -160,35 +155,27 @@ async def main() -> None:
             )
             altered[table] = ids
 
-        can_embed = bool(base_url) and "ollama/" in embedding_model
-        if altered and can_embed:
-            model = _ollama_model_name(embedding_model)
-            async with httpx.AsyncClient() as client:
-                for table, ids in altered.items():
-                    spec = TARGETS[table]
-                    if ids:
-                        n = await _reembed(session, client, base_url, model, table, spec, ids)
-                        print(f"    {table}: re-embedded {n}/{len(ids)} rows")
-                    if spec["not_null"]:
-                        remaining = (
-                            await session.execute(
-                                text(f"SELECT COUNT(*) FROM {table} WHERE embedding IS NULL")
-                            )
-                        ).scalar()
-                        if remaining == 0:
-                            await session.execute(
-                                text(f"ALTER TABLE {table} ALTER COLUMN embedding SET NOT NULL")
-                            )
-                        else:
-                            print(
-                                f"    {table}: {remaining} rows still NULL"
-                                " (encrypted/no-content) — NOT NULL not restored"
-                            )
-        elif altered:
-            print("  no ollama endpoint — embeddings left NULL; re-index to regenerate")
-            for table, spec in TARGETS.items():
-                if spec["not_null"] and table in altered:
-                    print(f"    {table}: NOT NULL left dropped — restore after re-embedding")
+        if altered:
+            for table, ids in altered.items():
+                spec = TARGETS[table]
+                if ids:
+                    n = await _reembed(session, table, spec, ids)
+                    print(f"    {table}: re-embedded {n}/{len(ids)} rows")
+                if spec["not_null"]:
+                    remaining = (
+                        await session.execute(
+                            text(f"SELECT COUNT(*) FROM {table} WHERE embedding IS NULL")
+                        )
+                    ).scalar()
+                    if remaining == 0:
+                        await session.execute(
+                            text(f"ALTER TABLE {table} ALTER COLUMN embedding SET NOT NULL")
+                        )
+                    else:
+                        print(
+                            f"    {table}: {remaining} rows still NULL"
+                            " (encrypted/no-content) — NOT NULL not restored"
+                        )
 
         for table in altered:
             spec = TARGETS[table]

@@ -1,0 +1,54 @@
+# Epic 32 — Browser Operator Runtime, Interactive Takeover & CDP Lifecycle
+
+[[entry]]
+id = 1
+type = "story"
+title = "HumanLiveTakeoverPopover UI with Countdown Timer and Abort Scheduler"
+description = '''
+An interactive takeover popover with a 15-minute countdown timer,, để i can intervene manually when a site presents complex interactive challenges.
+
+Acceptance criteria (v6):
+- Given: an active browser operator session hits a manual roadblock, When: takeover is requested, Then: the UI shows a live 15:00 countdown timer.
+- And: if no human interaction occurs within 15 minutes, the session transitions to `aborted_timeout` and releases resources.
+'''
+verify = "the UI shows a live 15:00 countdown timer"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "32-1-humanlivetakeoverpopover-ui-with-countdown-timer-a"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Chrome Extension chrome.debugger.onDetach Recovery & Reconnection"
+description = '''
+The extension controller to detect onDetach events cleanly,, để user closure of DevTools does not orphan backend task threads or leak WebSocket handles.
+
+Acceptance criteria (v6):
+- Given: a user manually closes DevTools or navigates away, When: `chrome.debugger.onDetach` fires, Then: the backend marks the active step cancelled and cleans up the CDP socket.
+'''
+verify = "the backend marks the active step cancelled and cleans up the CDP socket"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "32-2-chrome-extension-chrome-debugger-ondetach-recovery"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Cryptographic CDP Session Token Lifecycle & Audited Command Log"
+description = '''
+All browser operator CDP commands authenticated via cryptographic session tokens and persisted to an audit log,, để automation runs can be traced for security compliance.
+
+Acceptance criteria (v6):
+- Given: an incoming CDP command from an external agent, When: verified against the session secret, Then: the execution metadata is logged to `browser_operator_audit_events`.
+'''
+verify = "the execution metadata is logged to `browser_operator_audit_events`"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "32-3-cryptographic-cdp-session-token-lifecycle-audited"
+

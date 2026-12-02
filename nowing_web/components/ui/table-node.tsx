@@ -365,7 +365,7 @@ export function TableCellElement({
 				rowSpan: api.table.getRowSpan(element),
 			}}
 		>
-			<div className="relative z-20 box-border h-full px-3 py-2" style={{ minHeight }}> // pi-lens-ignore: ast-grep:inline-styles -- dynamic style
+			<div className="relative z-20 box-border h-full px-3 py-2" style={{ minHeight }}> {/* pi-lens-ignore: ast-grep:inline-styles -- dynamic style */}
 				{props.children}
 			</div>
 

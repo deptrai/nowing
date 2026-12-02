@@ -18,6 +18,7 @@ from app.lead_intelligence.adapters.base import (
     ContactCandidate,
     LeadSourceAdapter,
     LeadSourceCategory,
+    coerce_medirus_unified,
     NormalizedLead,
     RawLeadRecord,
     _to_float,
@@ -175,7 +176,8 @@ class BatdongsanLeadAdapter(LeadSourceAdapter):
             self.last_execution_status = "degraded"
 
         results = []
-        for data in raw.get("items", []) or []:
+        for raw_item in raw.get("items", []) or []:
+            data = coerce_medirus_unified(raw_item)
             detail_url = data.get("detail_url") or data.get("url")
             if not detail_url and data.get("listing_id"):
                 from app.proprietary.platforms.batdongsan.parsers import (
@@ -233,7 +235,11 @@ class BatdongsanLeadAdapter(LeadSourceAdapter):
                     RawLeadRecord(
                         source_name=self.source_name,
                         source_id=str(
-                            item.get("id") or item.get("url") or f"bds_{idx}"
+                            item.get("id")
+                            or item.get("externalId")
+                            or item.get("url")
+                            or item.get("postUrl")
+                            or f"bds_{idx}"
                         ),
                         data=item,
                         category=self.category,
@@ -255,7 +261,7 @@ class BatdongsanLeadAdapter(LeadSourceAdapter):
 
     def normalize_lead(self, raw_record: RawLeadRecord) -> NormalizedLead:
         """Standardize property listing to NormalizedLead."""
-        data = raw_record.data
+        data = coerce_medirus_unified(raw_record.data)
         candidates = self.extract_contact_candidates(raw_record)
         primary_phone = candidates[0].value if candidates else None
 
@@ -290,7 +296,7 @@ class BatdongsanLeadAdapter(LeadSourceAdapter):
         self, raw_record: RawLeadRecord
     ) -> list[ContactCandidate]:
         """Extract verified phone numbers from raw listing metadata, title, and description."""
-        data = raw_record.data
+        data = coerce_medirus_unified(raw_record.data)
         candidates: list[ContactCandidate] = []
         seen_phones: set[str] = set()
 

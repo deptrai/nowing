@@ -38,6 +38,7 @@ from app.schemas.memory_browser import (
     MemoryVersionRead,
     ResearchThreadSummary,
 )
+from app.tenant_context import set_request_tenant_context
 
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
@@ -113,6 +114,9 @@ class MemoryBrowserService:
         sort: str = "created_at",
         sort_dir: str = "desc",
     ) -> MemoryBrowserListResponse:
+        await set_request_tenant_context(
+            self.session, workspace_id=workspace_id, client_id=client_id
+        )
         if page < 1:
             raise ValueError("page must be >= 1")
         if page_size < 1 or page_size > MAX_PAGE_SIZE:
@@ -187,6 +191,9 @@ class MemoryBrowserService:
     ) -> MemoryBrowserCreatorListResponse:
         """AC-2.4: dropdown of distinct memory creators in this workspace,
         scoped to the same client partition as the list endpoint."""
+        await set_request_tenant_context(
+            self.session, workspace_id=workspace_id, client_id=client_id
+        )
         conditions = [
             Memory.workspace_id == workspace_id,
             Memory.created_by_id.isnot(None),
@@ -215,6 +222,9 @@ class MemoryBrowserService:
         client_id: str | None = None,
     ) -> MemoryBrowserTimelineResponse:
         """AC-4: group memories by research thread, chronological per thread."""
+        await set_request_tenant_context(
+            self.session, workspace_id=workspace_id, client_id=client_id
+        )
         conditions = self._base_conditions(workspace_id, client_id)
         stmt = (
             select(Memory)
@@ -314,6 +324,9 @@ class MemoryBrowserService:
         memory_id: int,
         client_id: str | None = None,
     ) -> MemoryBrowserDetailResponse:
+        await set_request_tenant_context(
+            self.session, workspace_id=workspace_id, client_id=client_id
+        )
         memory = await self._get_scoped_memory(workspace_id, memory_id, client_id)
 
         self._decrypt_memory(memory)
@@ -355,6 +368,9 @@ class MemoryBrowserService:
         memory_id: int,
         client_id: str | None = None,
     ) -> MemoryVersionListResponse:
+        await set_request_tenant_context(
+            self.session, workspace_id=workspace_id, client_id=client_id
+        )
         memory = await self._get_scoped_memory(workspace_id, memory_id, client_id)
         return MemoryVersionListResponse(items=await self._build_versions(memory))
 
@@ -364,6 +380,9 @@ class MemoryBrowserService:
         memory_id: int,
         client_id: str | None = None,
     ) -> MemoryRelationListResponse:
+        await set_request_tenant_context(
+            self.session, workspace_id=workspace_id, client_id=client_id
+        )
         memory = await self._get_scoped_memory(workspace_id, memory_id, client_id)
         return await self._build_relations(workspace_id, memory, client_id)
 
@@ -376,6 +395,9 @@ class MemoryBrowserService:
         """Fail-closed tenant lookup: PAT-scoped requests only see memories in
         their ``client_id`` partition; session requests see the unscoped
         partition (mirrors ``_require_memory_tenant_match``)."""
+        await set_request_tenant_context(
+            self.session, workspace_id=workspace_id, client_id=client_id
+        )
         conditions = [
             Memory.id == memory_id,
             Memory.workspace_id == workspace_id,
@@ -404,6 +426,9 @@ class MemoryBrowserService:
         flagged_by: uuid.UUID,
         client_id: str | None = None,
     ) -> MemoryReviewQueueRead:
+        await set_request_tenant_context(
+            self.session, workspace_id=workspace_id, client_id=client_id
+        )
         if not flag_reason or not flag_reason.strip():
             raise ValueError("flag_reason cannot be empty")
 
@@ -595,6 +620,9 @@ class MemoryBrowserService:
     ) -> ResearchThreadSummary | None:
         if research_thread_id is None:
             return None
+        await set_request_tenant_context(
+            self.session, workspace_id=workspace_id, client_id=client_id
+        )
         stmt = select(ResearchThread).where(
             ResearchThread.id == research_thread_id,
             ResearchThread.workspace_id == workspace_id,

@@ -41,7 +41,7 @@ export function AutomationRowActions({
 	if (!canUpdate && !canDelete) return null;
 
 	const nextStatus = automation.status === "active" ? "paused" : "active";
-	const pauseLabel = automation.status === "active" ? "Pause" : "Resume";
+	const pauseLabel = automation.status === "active" ? t("auto_pause") : t("auto_resume");
 	const PauseIcon = automation.status === "active" ? Pause : Play;
 	const canToggle = canUpdate && automation.status !== "archived";
 
@@ -75,7 +75,7 @@ export function AutomationRowActions({
 					{canDelete && (
 						<DropdownMenuItem onSelect={() => setDeleteOpen(true)}>
 							<Trash2 className="mr-2 h-4 w-4" aria-hidden="true" />
-							Delete
+							{t("auto_delete")}
 						</DropdownMenuItem>
 					)}
 				</DropdownMenuContent>

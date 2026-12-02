@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from types import MappingProxyType
 from typing import Any
 
+from app.capabilities.core.medirus_proxy import medirus_scrape_or_local
 from app.lead_intelligence.adapters.base import (
     ContactCandidate,
     LeadSourceAdapter,
     LeadSourceCategory,
     NormalizedLead,
     RawLeadRecord,
+    coerce_medirus_unified,
     extract_phones_from_text,
 )
 
@@ -47,8 +50,53 @@ class SocialLeadAdapter(LeadSourceAdapter):
         filters: dict[str, Any] | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """Call underlying Medirus / Facebook / Twitter routines."""
-        return []
+        """Query Medirus YouTube/TikTok scrapers (no-credential paths).
+
+        Verified live (2026-11): ``youtube.search`` (InnerTube public API) and
+        ``tiktok.search_videos``/``hashtag_feed`` (anonymous signer) return real
+        data without accounts. ``facebook.*`` needs an auth cookie + residential
+        proxy and silently returns empty — provisioned accounts belong to the
+        ``social_monitored_targets`` stream flow, not on-demand campaign search.
+        """
+        calls = [
+            ("youtube", "search", {"query": query, "limit": min(limit, 20)}),
+            ("tiktok", "search_videos", {"query": query, "limit": min(limit, 20)}),
+        ]
+
+        async def _no_local() -> dict[str, Any]:
+            return {"items": []}
+
+        async def _one(platform: str, action: str, args: dict[str, Any]) -> list:
+            try:
+                raw = await medirus_scrape_or_local(
+                    platform=platform,
+                    action=action,
+                    args=args,
+                    local_fn=_no_local,
+                )
+            except Exception as exc:
+                logger.warning("Social %s.%s failed: %s", platform, action, exc)
+                return []
+            out = []
+            for raw_item in raw.get("items") or []:
+                data = coerce_medirus_unified(raw_item)
+                data.setdefault("platform", platform)
+                if raw_item.get("authorName"):
+                    # Social leads: the channel/account IS the entity.
+                    data.setdefault("author_name", raw_item["authorName"])
+                    data.setdefault("page_name", raw_item["authorName"])
+                if raw_item.get("postUrl"):
+                    data.setdefault("post_url", raw_item["postUrl"])
+                data.setdefault(
+                    "post_id",
+                    raw_item.get("externalId") or raw_item.get("id"),
+                )
+                out.append(data)
+            return out
+
+        results = await asyncio.gather(*[_one(*c) for c in calls])
+        items = [item for chunk in results for item in chunk]
+        return items[:limit]
 
     async def search_leads(
         self,
@@ -118,6 +166,7 @@ class SocialLeadAdapter(LeadSourceAdapter):
             sources=[self.source_name],
             contact_candidates=candidates,
             raw_data=data,
+            source_url=data.get("post_url") or data.get("source_url"),
         )
 
     def extract_contact_candidates(

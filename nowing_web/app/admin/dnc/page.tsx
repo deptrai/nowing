@@ -24,7 +24,7 @@ export default function AdminDncPage() {
 	const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 	const [newType, setNewType] = useState<DncRecordType>("phone");
 	const [newValue, setNewValue] = useState("");
-	const [newReason, setNewReason] = useState("Opt-out requested");
+	const [newReason, setNewReason] = useState("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [addError, setAddError] = useState("");
 
@@ -69,7 +69,7 @@ export default function AdminDncPage() {
 			});
 			setIsAddModalOpen(false);
 			setNewValue("");
-			setNewReason("Opt-out requested");
+			setNewReason("");
 			await loadDncRecords();
 		} catch (err: unknown) {
 			const msg = err instanceof Error ? err.message : t("dnc_add_failed");
@@ -261,6 +261,7 @@ export default function AdminDncPage() {
 												onClick={() => handleDelete(r.id)}
 												className="inline-flex items-center gap-1 rounded-md p-1.5 text-xs text-rose-500 hover:bg-rose-500/10"
 												title={t("dnc_delete_title")}
+												aria-label={t("dnc_delete_title")}
 											>
 												<Trash2 className="h-4 w-4" />
 											</button>
@@ -343,12 +344,12 @@ export default function AdminDncPage() {
 									required
 									placeholder={
 										newType === "phone"
-											? "e.g. 0901234567"
+											? t("dnc_ph_phone")
 											: newType === "domain"
-												? "e.g. spam-broker.com"
+												? t("dnc_ph_domain")
 												: newType === "email"
-													? "e.g. optout@company.com"
-													: "e.g. 0314567890"
+													? t("dnc_ph_email")
+													: t("dnc_ph_tax_id")
 									}
 									value={newValue}
 									onChange={(e) => setNewValue(e.target.value)}
@@ -367,6 +368,7 @@ export default function AdminDncPage() {
 									id="new-dnc-reason"
 									type="text"
 									value={newReason}
+									placeholder={t("dnc_optout_requested")}
 									onChange={(e) => setNewReason(e.target.value)}
 									className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
 								/>

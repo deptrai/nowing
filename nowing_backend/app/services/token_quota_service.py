@@ -14,7 +14,7 @@ from enum import StrEnum
 from typing import Any
 
 import redis.asyncio as aioredis
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import config
@@ -561,6 +561,9 @@ class TokenQuotaService:
                 balance=0,
             )
 
+        # Bound the FOR UPDATE wait — a leaked transaction holding the wallet
+        # row must fail fast, not hang the chat stream indefinitely.
+        await db_session.execute(text("SET LOCAL lock_timeout = '5s'"))
         user = (
             (
                 await db_session.execute(
@@ -627,6 +630,9 @@ class TokenQuotaService:
         """
         from app.db import User
 
+        # Bound the FOR UPDATE wait — a leaked transaction holding the wallet
+        # row must fail fast, not hang the chat stream indefinitely.
+        await db_session.execute(text("SET LOCAL lock_timeout = '5s'"))
         user = (
             (
                 await db_session.execute(
@@ -683,6 +689,9 @@ class TokenQuotaService:
         """
         from app.db import User
 
+        # Bound the FOR UPDATE wait — a leaked transaction holding the wallet
+        # row must fail fast, not hang the chat stream indefinitely.
+        await db_session.execute(text("SET LOCAL lock_timeout = '5s'"))
         user = (
             (
                 await db_session.execute(

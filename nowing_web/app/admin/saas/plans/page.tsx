@@ -320,6 +320,7 @@ export default function AdminSaasPlansPage() {
 													size="icon"
 													className="h-8 w-8 text-muted-foreground hover:text-foreground"
 													onClick={() => openEditModal(plan)}
+													aria-label={t("plans_edit")}
 												>
 													<Edit className="h-4 w-4" />
 												</Button>
@@ -329,6 +330,7 @@ export default function AdminSaasPlansPage() {
 														size="icon"
 														className="h-8 w-8 text-destructive hover:text-destructive"
 														onClick={() => setDeletingPlanTier(plan.plan_tier)}
+														aria-label={t("plans_delete")}
 													>
 														<Trash2 className="h-4 w-4" />
 													</Button>

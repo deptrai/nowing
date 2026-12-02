@@ -8,7 +8,7 @@ from app.config._helpers import (
     _env_float,
 )
 
-# ChainLens Research / Ingest integration (https://research-api.chainlens.net or local).
+# ChainLens Research / Ingest integration (https://api.chainlens.net or local).
 # CHAINLENS_SERVICE_TOKEN is the preferred service-to-service token for ingest.
 # CHAINLENS_API_KEY is kept as a legacy alias for deep-research calls.
 CHAINLENS_API_URL = os.getenv("CHAINLENS_API_URL", "http://localhost:3001").rstrip(

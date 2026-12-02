@@ -87,6 +87,7 @@ export function AutomationBuilderForm({
 	renderModeSwitcher,
 }: AutomationBuilderFormProps) {
 	const t = useTranslations("automations");
+	const tRoot = useTranslations();
 	const router = useRouter();
 	const { mutateAsync: createAutomation } = useAtomValue(createAutomationMutationAtom);
 	const { mutateAsync: updateAutomation } = useAtomValue(updateAutomationMutationAtom);
@@ -215,7 +216,7 @@ export function AutomationBuilderForm({
 
 	function validateForm(): Record<string, string> | null {
 		const result = builderFormSchema.safeParse(form);
-		const next = result.success ? {} : mapFormErrors(result.error, t);
+		const next = result.success ? {} : mapFormErrors(result.error, tRoot);
 
 		// The schedule model fields aren't deeply validated by the schema.
 		if (form.schedule?.mode === "preset") {

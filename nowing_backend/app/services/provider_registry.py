@@ -83,7 +83,7 @@ REGISTRY: dict[str, ProviderSpec] = {
         Transport.OPENAI_COMPATIBLE,
         "openai",
         "openai_models",
-        "https://research-api.chainlens.net/v1",
+        "https://api.chainlens.net/v1",
         False,
         "bearer",
         "ChainLens",

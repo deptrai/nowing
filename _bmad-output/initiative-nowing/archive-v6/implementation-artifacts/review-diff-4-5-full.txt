@@ -1,0 +1,1295 @@
+diff --git a/_bmad-output/implementation-artifacts/sprint-status.yaml b/_bmad-output/implementation-artifacts/sprint-status.yaml
+index ab3f6311e..bbfc32259 100644
+--- a/_bmad-output/implementation-artifacts/sprint-status.yaml
++++ b/_bmad-output/implementation-artifacts/sprint-status.yaml
+@@ -1,5 +1,5 @@
+-# generated: 2026-07-23T01:01:55
+-# last_updated: 2026-07-23T06:11:52
++# generated: 2026-07-24T00:13:03
++# last_updated: 2026-07-24T00:13:03
+ # project: Nowing
+ # project_key: NOKEY
+ # tracking_system: file-system
+@@ -40,8 +40,8 @@
+ # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+ # - Retrospective appends its action items to action_items; sprint-status surfaces open ones
+ 
+-generated: 2026-07-23T01:01:55
+-last_updated: 2026-07-23T16:35:00
++generated: 2026-07-24T00:13:03
++last_updated: 2026-07-24T00:13:03
+ project: Nowing
+ project_key: NOKEY
+ tracking_system: file-system
+@@ -63,7 +63,7 @@ development_status:
+   2-4-chainlens-research-mcp-tool: done
+   2-5-workspace-mcp-tool-enable-disable-toggle-new-gap: done
+   epic-2-retrospective: optional
+-  epic-3: done
++  epic-3: in-progress
+   3-1-document-upload-parse-index: done
+   3-2-folders-document-management: done
+   3-3-hybrid-search-over-knowledge-base: done
+@@ -71,12 +71,15 @@ development_status:
+   3-5-ai-file-sorting-removed: done
+   3-6-citation-scroll-to-highlight-in-full-document-editor-new-gap: done
+   3-7-data-retention-lifecycle-new-gap: done
++  3-8-long-term-research-memory: done
+   epic-3-retrospective: optional
+-  epic-4: done
++  epic-4: in-progress
+   4-1-chat-threads-messages: done
+   4-2-multi-agent-runtime-with-tools: done
+   4-3-real-time-collaborative-chat: done
+   4-4-anonymous-chat: done
++  4-5-agent-memory-tools-via-mcp: done
++  4-6-research-continuity: backlog
+   epic-4-retrospective: optional
+   epic-5: done
+   5-1-report-generation-export: done
+@@ -89,6 +92,7 @@ development_status:
+   6-2-automation-runs-retries: done
+   6-3-agent-task-action: done
+   6-4-direct-write-back-actions-new-gap: ready-for-dev
++  6-5-memory-driven-automations: backlog
+   epic-6-retrospective: optional
+   epic-7: done
+   7-1-web-client-next-js: done
+@@ -97,7 +101,7 @@ development_status:
+   7-4-obsidian-plugin: done
+   7-5-mcp-server: done
+   epic-7-retrospective: optional
+-  epic-8: in-progress
++  epic-8: done
+   8-1-token-usage-tracking: done
+   8-2-credit-wallet-purchases: done
+   8-3-usage-credit-dashboard-new-gap: done
+@@ -106,4 +110,4 @@ development_status:
+   8-6-multi-tenant-isolation: done
+   epic-8-retrospective: optional
+ 
+-action_items: []
+\ No newline at end of file
++action_items: []
+diff --git a/nowing_backend/alembic/versions/179_add_workspace_memory_auto_extract.py b/nowing_backend/alembic/versions/179_add_workspace_memory_auto_extract.py
+new file mode 100644
+index 000000000..72d98eac4
+--- /dev/null
++++ b/nowing_backend/alembic/versions/179_add_workspace_memory_auto_extract.py
+@@ -0,0 +1,34 @@
++"""Add workspace memory_auto_extract_enabled column.
++
++Revision ID: 179
++Revises: 178
++"""
++
++from __future__ import annotations
++
++from collections.abc import Sequence
++
++import sqlalchemy as sa
++
++from alembic import op
++
++revision: str = "179"
++down_revision: str | None = "178"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    op.add_column(
++        "workspaces",
++        sa.Column(
++            "memory_auto_extract_enabled",
++            sa.Boolean(),
++            nullable=False,
++            server_default=sa.text("true"),
++        ),
++    )
++
++
++def downgrade() -> None:
++    op.drop_column("workspaces", "memory_auto_extract_enabled")
+diff --git a/nowing_backend/app/celery_app.py b/nowing_backend/app/celery_app.py
+index 13229ebf7..35ac7b816 100644
+--- a/nowing_backend/app/celery_app.py
++++ b/nowing_backend/app/celery_app.py
+@@ -191,6 +191,7 @@ celery_app = Celery(
+         "app.tasks.celery_tasks.refresh_token_cleanup_task",
+         "app.tasks.celery_tasks.auto_reload_task",
+         "app.tasks.celery_tasks.document_retention_task",
++        "app.tasks.celery_tasks.memory_extraction_task",
+         "app.tasks.celery_tasks.gateway_tasks",
+         "app.etl_pipeline.cache.eviction.task",
+         "app.indexing_pipeline.cache.eviction.task",
+diff --git a/nowing_backend/app/config/__init__.py b/nowing_backend/app/config/__init__.py
+index 394ca1fd0..99452b935 100644
+--- a/nowing_backend/app/config/__init__.py
++++ b/nowing_backend/app/config/__init__.py
+@@ -24,6 +24,28 @@ os.environ.setdefault("OR_APP_NAME", "Nowing")
+ os.environ.setdefault("OR_SITE_URL", "https://nowing.com")
+ 
+ 
++def _env_float(name: str, default: float) -> float:
++    raw = os.getenv(name)
++    if raw is None:
++        return default
++    try:
++        return float(raw)
++    except ValueError:
++        print(f"Warning: Invalid {name}={raw!r}; using default {default}")
++        return default
++
++
++def _env_int(name: str, default: int) -> int:
++    raw = os.getenv(name)
++    if raw is None:
++        return default
++    try:
++        return int(raw)
++    except ValueError:
++        print(f"Warning: Invalid {name}={raw!r}; using default {default}")
++        return default
++
++
+ @lru_cache(maxsize=8)
+ def _read_global_config_yaml(path_str: str) -> dict:
+     """Read and parse ``global_llm_config.yaml`` once per resolved path.
+@@ -578,6 +600,17 @@ class Config:
+         os.getenv("NOWING_CONNECTOR_DISCOVERY_TTL_SECONDS", "30")
+     )
+ 
++    # Memory auto-extraction defaults.
++    MEMORY_AUTO_EXTRACT_ENABLED = (
++        os.getenv("MEMORY_AUTO_EXTRACT_ENABLED", "true").strip().lower() == "true"
++    )
++    MEMORY_AUTO_EXTRACT_CONFIDENCE = _env_float(
++        "MEMORY_AUTO_EXTRACT_CONFIDENCE", 0.7
++    )
++    MEMORY_AUTO_EXTRACT_MAX_ITEMS = _env_int(
++        "MEMORY_AUTO_EXTRACT_MAX_ITEMS", 3
++    )
++
+     NOWING_PUBLIC_URL = os.getenv("NOWING_PUBLIC_URL")
+     NEXT_FRONTEND_URL = os.getenv("NEXT_FRONTEND_URL") or NOWING_PUBLIC_URL
+     # Backend URL to override the http to https in the OAuth redirect URI
+diff --git a/nowing_backend/app/db.py b/nowing_backend/app/db.py
+index 45f65e3e4..23cae4020 100644
+--- a/nowing_backend/app/db.py
++++ b/nowing_backend/app/db.py
+@@ -1812,6 +1812,10 @@ class Workspace(BaseModel, TimestampMixin):
+         server_default="archive",
+     )
+ 
++    memory_auto_extract_enabled = Column(
++        Boolean, nullable=False, default=True, server_default="true"
++    )
++
+     user_id = Column(
+         UUID(as_uuid=True), ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+     )
+diff --git a/nowing_backend/app/routes/memories_routes.py b/nowing_backend/app/routes/memories_routes.py
+index c5a7a5865..6c5cb71bd 100644
+--- a/nowing_backend/app/routes/memories_routes.py
++++ b/nowing_backend/app/routes/memories_routes.py
+@@ -3,7 +3,6 @@
+ from __future__ import annotations
+ 
+ import asyncio
+-from typing import Any
+ 
+ from fastapi import APIRouter, Depends, HTTPException
+ from sqlalchemy.ext.asyncio import AsyncSession
+@@ -90,6 +89,7 @@ async def search_memory(
+         query=body.query,
+         query_embedding=query_embedding[0],
+         top_k=body.top_k,
++        type=body.type,
+         tags=body.tags,
+         research_thread_id=body.research_thread_id,
+     )
+diff --git a/nowing_backend/app/schemas/memory.py b/nowing_backend/app/schemas/memory.py
+index e7b40b334..327d0a2a7 100644
+--- a/nowing_backend/app/schemas/memory.py
++++ b/nowing_backend/app/schemas/memory.py
+@@ -5,7 +5,9 @@ from __future__ import annotations
+ from datetime import datetime
+ from typing import Any
+ 
+-from pydantic import BaseModel, ConfigDict, Field
++from pydantic import BaseModel, ConfigDict, Field, field_validator
++
++from app.db import MemorySourceType, MemoryType
+ 
+ 
+ class MemoryVersionRead(BaseModel):
+@@ -47,6 +49,18 @@ class MemoryCreate(BaseModel):
+     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+     research_thread_id: int | None = None
+ 
++    @field_validator("type", "source_type", mode="before")
++    @classmethod
++    def _validate_enum_strings(cls, value: Any, info) -> Any:
++        if not isinstance(value, str):
++            return value
++        enum_cls = MemoryType if info.field_name == "type" else MemorySourceType
++        try:
++            enum_cls(value)
++        except ValueError as exc:
++            raise ValueError(f"Invalid {info.field_name}: {value}") from exc
++        return value
++
+ 
+ class MemoryUpdate(BaseModel):
+     corrected_content: str
+@@ -59,6 +73,17 @@ class MemorySearchRequest(BaseModel):
+     tags: list[str] = Field(default_factory=list)
+     research_thread_id: int | None = None
+ 
++    @field_validator("type", mode="before")
++    @classmethod
++    def _validate_type(cls, value: Any) -> Any:
++        if value is None or not isinstance(value, str):
++            return value
++        try:
++            MemoryType(value)
++        except ValueError as exc:
++            raise ValueError(f"Invalid type: {value}") from exc
++        return value
++
+ 
+ class MemorySearchHit(BaseModel):
+     id: int
+diff --git a/nowing_backend/app/schemas/workspace.py b/nowing_backend/app/schemas/workspace.py
+index 5ce1a8555..7b1e6dd54 100644
+--- a/nowing_backend/app/schemas/workspace.py
++++ b/nowing_backend/app/schemas/workspace.py
+@@ -26,6 +26,7 @@ class WorkspaceUpdate(BaseModel):
+     document_retention_days: int | None = None
+     auto_archive_enabled: bool | None = None
+     document_retention_action: Literal["archive", "delete"] | None = None
++    memory_auto_extract_enabled: bool | None = None
+ 
+ 
+ class WorkspaceApiAccessUpdate(BaseModel):
+@@ -42,6 +43,7 @@ class WorkspaceRead(WorkspaceBase, IDModel, TimestampModel):
+     document_retention_days: int | None = None
+     auto_archive_enabled: bool = False
+     document_retention_action: str = "archive"
++    memory_auto_extract_enabled: bool = True
+     is_owner: bool = False
+     # Populated only by create_workspace so the client can route straight to
+     # onboarding vs. new-chat on the first hop. Null everywhere else.
+diff --git a/nowing_backend/app/services/memory/extraction.py b/nowing_backend/app/services/memory/extraction.py
+new file mode 100644
+index 000000000..6da414346
+--- /dev/null
++++ b/nowing_backend/app/services/memory/extraction.py
+@@ -0,0 +1,264 @@
++"""Extract durable memories from chat turns using the workspace chat model."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import logging
++from typing import Any
++
++from litellm.exceptions import (
++    APIConnectionError,
++    AuthenticationError,
++    BadRequestError,
++    ContextWindowExceededError,
++    InternalServerError,
++    RateLimitError,
++    ServiceUnavailableError,
++    Timeout as LiteLLMTimeout,
++)
++from pydantic import BaseModel, Field, ValidationError
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.config import config
++from app.db import (
++    Memory,
++    MemorySourceType,
++    MemoryType,
++    NewChatMessage,
++    NewChatMessageRole,
++    NewChatThread,
++    Workspace,
++)
++from app.services.llm_service import get_agent_llm
++from app.services.memory.repository import MemoryRepository
++from app.services.token_tracking_service import record_token_usage, scoped_turn
++from app.utils.content_utils import extract_text_content, strip_markdown_fences
++
++logger = logging.getLogger(__name__)
++
++
++_EXTRACTION_LLM_TIMEOUT_SECONDS = 30.0
++
++_EXTRACTION_SYSTEM_PROMPT = (
++    "You are a memory extraction assistant. Your job is to identify durable facts, "
++    "decisions, or preferences from the user message and assistant response below. "
++    "Ignore greetings, chitchat, and transient details. "
++    "Return ONLY a valid JSON array. Each element must be an object with these fields:\n"
++    "- content (string): a concise, standalone fact\n"
++    "- type (string): one of semantic, episodic, procedural, working\n"
++    "- tags (list of strings): relevant keywords\n"
++    "- confidence (number 0.0-1.0): how important and durable this fact is\n"
++    "If nothing is worth remembering, return an empty array: []"
++)
++
++
++class ExtractedFact(BaseModel):
++    """One durable fact produced by the extraction LLM."""
++
++    content: str
++    type: str = "semantic"
++    tags: list[str] = Field(default_factory=list)
++    confidence: float = Field(default=0.9, ge=0.0, le=1.0)
++
++
++class MemoryExtractionResult(BaseModel):
++    """Structured output from the extraction LLM."""
++
++    facts: list[ExtractedFact] = Field(default_factory=list)
++
++
++class MemoryExtractionService:
++    """Turn a single assistant turn into durable memory rows."""
++
++    def __init__(
++        self,
++        *,
++        session: AsyncSession,
++        workspace_id: int | None = None,
++        user_id: Any | None = None,
++    ) -> None:
++        self.session = session
++        self.workspace_id = workspace_id
++        self.user_id = user_id
++
++    @staticmethod
++    def _parse_llm_output(raw: str) -> list[ExtractedFact]:
++        """Strip markdown fences and parse the LLM JSON response."""
++        cleaned = strip_markdown_fences(raw).strip()
++        if not cleaned:
++            return []
++        # Handle both a top-level array and {"facts": [...]} wrappers.
++        try:
++            data = json.loads(cleaned)
++        except json.JSONDecodeError as exc:
++            logger.warning("Memory extraction LLM returned invalid JSON: %s", exc)
++            return []
++
++        if isinstance(data, list):
++            facts = data
++        elif isinstance(data, dict):
++            facts = data.get("facts", [])
++        else:
++            return []
++
++        valid: list[ExtractedFact] = []
++        for item in facts:
++            if not isinstance(item, dict):
++                continue
++            try:
++                valid.append(ExtractedFact.model_validate(item))
++            except ValidationError as exc:
++                logger.debug("Skipping invalid extracted fact: %s", exc)
++        return valid
++
++    async def extract_from_turn(
++        self,
++        thread_id: int,
++        turn_id: str | None,
++        assistant_message_id: int,
++    ) -> list[Memory]:
++        """Extract and persist memories for a single assistant turn."""
++        # Load the assistant message and its thread.
++        assistant_message = await self.session.get(NewChatMessage, assistant_message_id)
++        if assistant_message is None:
++            logger.warning("Assistant message %s not found; skipping extraction", assistant_message_id)
++            return []
++
++        thread = await self.session.get(NewChatThread, thread_id)
++        if thread is None:
++            logger.warning("Chat thread %s not found; skipping extraction", thread_id)
++            return []
++
++        # Resolve workspace and global auto-extract gate.
++        workspace = await self.session.get(Workspace, thread.workspace_id)
++        if workspace is None:
++            logger.error("Workspace %s not found for thread %s; skipping extraction", thread.workspace_id, thread_id)
++            return []
++
++        if not config.MEMORY_AUTO_EXTRACT_ENABLED or not workspace.memory_auto_extract_enabled:
++            logger.debug("Memory auto-extraction disabled for workspace %s", workspace.id)
++            return []
++
++        # Find the paired user message for this turn.
++        stmt = (
++            select(NewChatMessage)
++            .where(
++                NewChatMessage.thread_id == thread_id,
++                NewChatMessage.turn_id == turn_id,
++                NewChatMessage.role == NewChatMessageRole.USER,
++            )
++            .order_by(NewChatMessage.created_at)
++        )
++        result = await self.session.execute(stmt)
++        user_message = result.scalars().first()
++        if user_message is None:
++            logger.debug("No user message for turn %s; skipping extraction", turn_id)
++            return []
++
++        # Resolve the author to attribute memory and token usage.
++        created_by_id = user_message.author_id
++
++        llm = await get_agent_llm(self.session, workspace.id, disable_streaming=True)
++        if llm is None:
++            logger.warning("No agent LLM for workspace %s; skipping extraction", workspace.id)
++            return []
++
++        user_text = extract_text_content(user_message.content)
++        assistant_text = extract_text_content(assistant_message.content)
++
++        if not user_text.strip() and not assistant_text.strip():
++            logger.debug("User and assistant text are both empty; skipping extraction")
++            return []
++
++        prompt = (
++            f"{_EXTRACTION_SYSTEM_PROMPT}\n\n"
++            f"User message:\n{user_text}\n\n"
++            f"Assistant response:\n{assistant_text}"
++        )
++
++        repo = MemoryRepository(session=self.session)
++        created_memories: list[Memory] = []
++
++        async with scoped_turn() as acc:
++            try:
++                response = await asyncio.wait_for(
++                    llm.ainvoke(prompt),
++                    timeout=_EXTRACTION_LLM_TIMEOUT_SECONDS,
++                )
++                raw_output = response.content if hasattr(response, "content") else str(response)
++            except ContextWindowExceededError as exc:
++                logger.warning("Memory extraction prompt exceeded context window: %s", exc)
++                return []
++            except (AuthenticationError, BadRequestError) as exc:
++                logger.exception("Memory extraction failed due to auth/config error: %s", exc)
++                raise
++            except (
++                TimeoutError,
++                LiteLLMTimeout,
++                APIConnectionError,
++                RateLimitError,
++                ServiceUnavailableError,
++                InternalServerError,
++            ) as exc:
++                logger.warning("Memory extraction LLM transient error (will retry): %s", exc)
++                raise
++            except Exception as exc:
++                logger.exception("Memory extraction LLM call failed unexpectedly: %s", exc)
++                raise
++
++            facts = self._parse_llm_output(raw_output)
++            confidence_threshold = config.MEMORY_AUTO_EXTRACT_CONFIDENCE
++            max_items = config.MEMORY_AUTO_EXTRACT_MAX_ITEMS
++
++            for fact in facts[:max_items]:
++                if fact.confidence < confidence_threshold:
++                    continue
++                try:
++                    memory_type = MemoryType(fact.type)
++                except ValueError:
++                    logger.warning(
++                        "Invalid memory type '%s' from extraction LLM; falling back to semantic",
++                        fact.type,
++                    )
++                    memory_type = MemoryType.SEMANTIC
++
++                try:
++                    memory = await repo.create_memory(
++                        workspace_id=workspace.id,
++                        content=fact.content,
++                        type=memory_type,
++                        source_type=MemorySourceType.CHAT_MESSAGE,
++                        source_id=assistant_message_id,
++                        tags=fact.tags,
++                        confidence=fact.confidence,
++                        research_thread_id=thread.research_thread_id,
++                        created_by_id=created_by_id,
++                        update_on_duplicate=True,
++                    )
++                except Exception as exc:
++                    logger.warning(
++                        "Failed to persist extracted memory (embedding/service error): %s",
++                        exc,
++                    )
++                    continue
++                created_memories.append(memory)
++
++        # Record token usage for the extraction LLM call.
++        attributed_user_id = created_by_id or workspace.user_id
++        if attributed_user_id is not None:
++            await record_token_usage(
++                self.session,
++                usage_type="memory_create",
++                workspace_id=workspace.id,
++                user_id=attributed_user_id,
++                message_id=assistant_message_id,
++                prompt_tokens=acc.total_prompt_tokens,
++                completion_tokens=acc.total_completion_tokens,
++                total_tokens=acc.grand_total,
++                cost_micros=acc.total_cost_micros,
++            )
++            await self.session.commit()
++
++        return created_memories
+diff --git a/nowing_backend/app/services/memory/repository.py b/nowing_backend/app/services/memory/repository.py
+index 9bce41f34..70631dc93 100644
+--- a/nowing_backend/app/services/memory/repository.py
++++ b/nowing_backend/app/services/memory/repository.py
+@@ -13,7 +13,6 @@ from sqlalchemy import Float, select
+ from sqlalchemy.ext.asyncio import AsyncSession
+ from sqlalchemy.orm import selectinload
+ 
+-from app.config import config
+ from app.db import (
+     Memory,
+     MemoryRelation,
+@@ -67,7 +66,12 @@ class MemoryRepository:
+         return embedding
+ 
+     async def _find_near_duplicate(
+-        self, workspace_id: int | None, content: str, embedding: np.ndarray
++        self,
++        workspace_id: int | None,
++        content: str,
++        embedding: np.ndarray,
++        *,
++        content_match_required: bool = True,
+     ) -> Memory | None:
+         stmt = (
+             select(Memory)
+@@ -82,6 +86,8 @@ class MemoryRepository:
+         existing = result.scalar_one_or_none()
+         if existing is None:
+             return None
++        if not content_match_required:
++            return existing
+         if existing.content.strip().lower() == content.strip().lower():
+             return existing
+         return None
+@@ -99,6 +105,7 @@ class MemoryRepository:
+         research_thread_id: int | None = None,
+         created_by_id: UUID | None = None,
+         embedding: np.ndarray | list[float] | None = None,
++        update_on_duplicate: bool = False,
+     ) -> Memory:
+         if isinstance(type, str):
+             type = MemoryType(type)
+@@ -112,14 +119,35 @@ class MemoryRepository:
+         else:
+             embedding = _as_np(embedding)
+ 
+-        existing = await self._find_near_duplicate(workspace_id, content, embedding)
++        existing = await self._find_near_duplicate(
++            workspace_id,
++            content,
++            embedding,
++            content_match_required=not update_on_duplicate,
++        )
+         if existing is not None:
++            if update_on_duplicate:
++                return await self.update_memory(
++                    existing.id,
++                    corrected_content=content,
++                    corrected_by_id=created_by_id,
++                    source_type=source_type,
++                    source_id=source_id,
++                    tags=tags,
++                    confidence=confidence,
++                    research_thread_id=research_thread_id,
++                    created_by_id=created_by_id,
++                    embedding=embedding,
++                )
+             existing.content = content
+             existing.type = type
+             existing.source_type = source_type
+             existing.source_id = source_id
+             existing.tags = tags or []
+             existing.confidence = confidence
++            existing.research_thread_id = research_thread_id
++            if created_by_id is not None:
++                existing.created_by_id = created_by_id
+             existing.updated_at = datetime.now(UTC)
+             self.session.add(existing)
+             await self.session.commit()
+@@ -148,6 +176,13 @@ class MemoryRepository:
+         *,
+         corrected_content: str,
+         corrected_by_id: UUID | None = None,
++        source_type: str | MemorySourceType | None = None,
++        source_id: int | None = None,
++        tags: list[str] | None = None,
++        confidence: float | None = None,
++        research_thread_id: int | None = None,
++        created_by_id: UUID | None = None,
++        embedding: np.ndarray | list[float] | None = None,
+     ) -> Memory:
+         result = await self.session.execute(
+             select(Memory).where(Memory.id == memory_id)
+@@ -165,13 +200,31 @@ class MemoryRepository:
+         memory.content = corrected_content
+         memory.updated_at = datetime.now(UTC)
+ 
+-        # Re-embed when content changes.
+-        new_embedding = await self._embed(
+-            corrected_content,
+-            workspace_id=memory.workspace_id,
+-            user_id=corrected_by_id,
+-        )
+-        memory.embedding = new_embedding
++        if source_type is not None:
++            if isinstance(source_type, str):
++                source_type = MemorySourceType(source_type)
++            memory.source_type = source_type
++        if source_id is not None:
++            memory.source_id = source_id
++        if tags is not None:
++            memory.tags = tags
++        if confidence is not None:
++            memory.confidence = confidence
++        if research_thread_id is not None:
++            memory.research_thread_id = research_thread_id
++        if created_by_id is not None:
++            memory.created_by_id = created_by_id
++
++        # Re-embed when content changes, unless an embedding is provided.
++        if embedding is not None:
++            memory.embedding = _as_np(embedding)
++        else:
++            new_embedding = await self._embed(
++                corrected_content,
++                workspace_id=memory.workspace_id,
++                user_id=corrected_by_id,
++            )
++            memory.embedding = new_embedding
+ 
+         self.session.add(memory)
+         await self.session.commit()
+diff --git a/nowing_backend/app/services/memory/search.py b/nowing_backend/app/services/memory/search.py
+index 5534c758a..4189ae61d 100644
+--- a/nowing_backend/app/services/memory/search.py
++++ b/nowing_backend/app/services/memory/search.py
+@@ -8,7 +8,7 @@ import numpy as np
+ from sqlalchemy import Float, func, select, text
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+-from app.db import Memory
++from app.db import Memory, MemoryType
+ 
+ 
+ def _as_np(embedding: Any) -> np.ndarray:
+@@ -28,6 +28,7 @@ class MemoryHybridSearch:
+         query: str,
+         query_embedding: list[float] | np.ndarray,
+         top_k: int = 5,
++        type: str | None = None,
+         tags: list[str] | None = None,
+         research_thread_id: int | None = None,
+     ) -> list[Memory]:
+@@ -38,6 +39,8 @@ class MemoryHybridSearch:
+         tsquery = func.plainto_tsquery("english", query)
+ 
+         base_conditions = [Memory.workspace_id == workspace_id]
++        if type is not None:
++            base_conditions.append(Memory.type == MemoryType(type))
+         if research_thread_id is not None:
+             base_conditions.append(Memory.research_thread_id == research_thread_id)
+         if tags:
+diff --git a/nowing_backend/app/tasks/celery_tasks/memory_extraction_task.py b/nowing_backend/app/tasks/celery_tasks/memory_extraction_task.py
+new file mode 100644
+index 000000000..167ea2260
+--- /dev/null
++++ b/nowing_backend/app/tasks/celery_tasks/memory_extraction_task.py
+@@ -0,0 +1,66 @@
++"""Celery task that extracts durable memory from finalized assistant turns."""
++
++from __future__ import annotations
++
++import logging
++
++from litellm.exceptions import (
++    APIConnectionError,
++    InternalServerError,
++    RateLimitError,
++    ServiceUnavailableError,
++    Timeout as LiteLLMTimeout,
++)
++from sqlalchemy import select
++
++from app.celery_app import celery_app
++from app.services.memory.extraction import MemoryExtractionService
++from app.tasks.celery_tasks import run_async_celery_task
++
++logger = logging.getLogger(__name__)
++
++
++async def _extract_memory_after_chat_turn(message_id: int) -> None:
++    """Load the assistant message and trigger memory extraction."""
++    from sqlalchemy.orm import selectinload
++
++    from app.db import NewChatMessage
++    from app.tasks.celery_tasks import get_celery_session_maker
++
++    session_maker = get_celery_session_maker()
++    async with session_maker() as session:
++        result = await session.execute(
++            select(NewChatMessage)
++            .options(selectinload(NewChatMessage.thread))
++            .where(NewChatMessage.id == message_id)
++        )
++        message = result.scalar_one_or_none()
++        if message is None:
++            logger.warning("Assistant message %s not found for extraction", message_id)
++            return
++
++        service = MemoryExtractionService(session=session)
++        await service.extract_from_turn(
++            thread_id=message.thread_id,
++            turn_id=message.turn_id,
++            assistant_message_id=message_id,
++        )
++
++
++@celery_app.task(
++    name="extract_memory_after_chat_turn",
++    bind=True,
++    autoretry_for=(
++        TimeoutError,
++        LiteLLMTimeout,
++        APIConnectionError,
++        RateLimitError,
++        ServiceUnavailableError,
++        InternalServerError,
++    ),
++    retry_backoff=True,
++    retry_kwargs={"max_retries": 3},
++)
++def extract_memory_after_chat_turn(self, message_id: int) -> None:
++    """Best-effort memory extraction after an assistant turn is finalized."""
++    return run_async_celery_task(lambda: _extract_memory_after_chat_turn(message_id))
+diff --git a/nowing_backend/app/tasks/chat/streaming/flows/shared/assistant_finalize.py b/nowing_backend/app/tasks/chat/streaming/flows/shared/assistant_finalize.py
+index 04cba6f5f..d61278299 100644
+--- a/nowing_backend/app/tasks/chat/streaming/flows/shared/assistant_finalize.py
++++ b/nowing_backend/app/tasks/chat/streaming/flows/shared/assistant_finalize.py
+@@ -22,6 +22,7 @@ Never raises (best-effort, logs only).
+ 
+ from __future__ import annotations
+ 
++import logging
+ from typing import TYPE_CHECKING, Any
+ 
+ from app.agents.chat.multi_agent_chat.shared.citations import (
+@@ -34,6 +35,7 @@ from app.utils.perf import get_perf_logger
+ if TYPE_CHECKING:
+     from app.services.token_tracking_service import TokenAccumulator
+ 
++logger = logging.getLogger(__name__)
+ _perf_log = get_perf_logger()
+ 
+ 
+@@ -146,3 +148,16 @@ async def finalize_assistant_message(
+         content=content_payload,
+         accumulator=accumulator,
+     )
++
++    # Best-effort: enqueue memory extraction for this assistant turn.
++    try:
++        from app.tasks.celery_tasks.memory_extraction_task import (
++            extract_memory_after_chat_turn,
++        )
++
++        extract_memory_after_chat_turn.delay(stream_result.assistant_message_id)
++    except Exception:
++        logger.exception(
++            "Failed to enqueue memory extraction for message %s",
++            stream_result.assistant_message_id,
++        )
+diff --git a/nowing_backend/tests/integration/memory/test_memory_extraction.py b/nowing_backend/tests/integration/memory/test_memory_extraction.py
+index c54dcef44..2be36c9a8 100644
+--- a/nowing_backend/tests/integration/memory/test_memory_extraction.py
++++ b/nowing_backend/tests/integration/memory/test_memory_extraction.py
+@@ -93,7 +93,6 @@ def fake_llm_low_confidence_response():
+     )
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: MemoryExtractionService not implemented")
+ async def test_extract_memory_after_chat_turn(
+     db_session,
+     db_workspace,
+@@ -138,7 +137,6 @@ async def test_extract_memory_after_chat_turn(
+     assert memory.created_by_id == user_message.author_id
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: extraction token usage not implemented")
+ async def test_extract_memory_records_token_usage(
+     db_session,
+     db_workspace,
+@@ -185,7 +183,6 @@ async def test_extract_memory_records_token_usage(
+     assert usage.message_id == assistant_message.id
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: workspace auto-extract toggle not implemented")
+ async def test_auto_extract_respects_workspace_toggle(
+     db_session,
+     db_workspace,
+@@ -231,7 +228,6 @@ async def test_auto_extract_respects_workspace_toggle(
+     assert remaining.scalar_one_or_none() is None
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: confidence filtering not implemented")
+ async def test_extract_filters_low_confidence_facts(
+     db_session,
+     db_workspace,
+@@ -269,7 +265,6 @@ async def test_extract_filters_low_confidence_facts(
+     assert memories == []
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: semantic dedup not implemented")
+ async def test_extract_updates_near_duplicate(
+     db_session,
+     db_workspace,
+@@ -321,7 +316,6 @@ async def test_extract_updates_near_duplicate(
+     assert memories[0].versions[0].previous_content == first.content
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: Celery extraction task not implemented")
+ async def test_celery_extraction_task_exists(
+     db_session,
+     chat_turn,
+diff --git a/nowing_backend/tests/integration/workspaces/test_memory_type_filter.py b/nowing_backend/tests/integration/workspaces/test_memory_type_filter.py
+index 9ae7dba2d..136afda53 100644
+--- a/nowing_backend/tests/integration/workspaces/test_memory_type_filter.py
++++ b/nowing_backend/tests/integration/workspaces/test_memory_type_filter.py
+@@ -13,7 +13,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.memory]
+ BASE = "/api/v1/workspaces"
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: type filter not implemented")
+ async def test_search_memory_filters_by_type(client, db_workspace):
+     """POST /workspaces/{id}/memories/search with type returns only that type."""
+     await client.post(
+@@ -43,7 +42,6 @@ async def test_search_memory_filters_by_type(client, db_workspace):
+     assert items[0]["type"] == "semantic"
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: type filter not implemented")
+ async def test_search_memory_with_unknown_type_returns_empty(client, db_workspace):
+     """A type that matches no memories returns an empty result set."""
+     await client.post(
+diff --git a/nowing_mcp/mcp_server/features/memory/__init__.py b/nowing_mcp/mcp_server/features/memory/__init__.py
+new file mode 100644
+index 000000000..f3afcf4f5
+--- /dev/null
++++ b/nowing_mcp/mcp_server/features/memory/__init__.py
+@@ -0,0 +1,218 @@
++"""Memory tools: remember, recall, update facts, and continue research threads."""
++
++from __future__ import annotations
++
++from typing import Annotated
++
++from mcp.server.fastmcp import FastMCP
++from pydantic import Field
++
++from ...core.client import NowingClient
++from ...core.rendering import ResponseFormatParam, clip, to_json
++from ...core.workspace_context import WorkspaceContext, WorkspaceParam
++from .annotations import (
++    READ,
++    UPDATE,
++    WRITE,
++    MemoryId,
++    MemoryTags,
++    MemoryType,
++    ResearchThreadId,
++    TopK,
++)
++
++
++def register(mcp: FastMCP, client: NowingClient, context: WorkspaceContext) -> None:
++    """Register memory tools on the MCP server."""
++
++    @mcp.tool(
++        name="nowing_remember",
++        title="Save a memory",
++        annotations=WRITE,
++        structured_output=False,
++    )
++    async def remember(
++        content: Annotated[
++            str,
++            Field(min_length=1, description="The durable fact, decision, or preference to save."),
++        ],
++        type: MemoryType = "semantic",
++        tags: MemoryTags = None,
++        confidence: Annotated[
++            float, Field(ge=0.0, le=1.0, description="Confidence in this memory.")
++        ] = 1.0,
++        source_type: Annotated[
++            str,
++            Field(description="Origin of the memory, e.g. 'manual' or 'chat_message'."),
++        ] = "manual",
++        source_id: Annotated[
++            int | None,
++            Field(description="Id of the source object, if any."),
++        ] = None,
++        research_thread_id: ResearchThreadId = None,
++        workspace: WorkspaceParam = None,
++        response_format: ResponseFormatParam = "markdown",
++    ) -> str:
++        """Save a durable fact to the active workspace's long-term memory.
++
++        Use this to preserve important context that later turns or agents will
++        need, such as user preferences, key decisions, or discovered facts.
++        Returns the saved memory id.
++        """
++        resolved = await context.resolve(workspace)
++        payload = {
++            "content": content,
++            "type": type,
++            "tags": tags or [],
++            "confidence": confidence,
++            "source_type": source_type,
++            "source_id": source_id,
++            "research_thread_id": research_thread_id,
++        }
++        memory = await client.request(
++            "POST",
++            f"/workspaces/{resolved.id}/memories",
++            json=payload,
++        )
++        if response_format == "json":
++            return to_json(memory)
++        return _render_memory(memory, action="Saved")
++
++    @mcp.tool(
++        name="nowing_recall",
++        title="Recall relevant memories",
++        annotations=READ,
++        structured_output=False,
++    )
++    async def recall(
++        query: Annotated[
++            str,
++            Field(min_length=1, description="What to remember, e.g. 'pricing changes'."),
++        ],
++        top_k: TopK = 5,
++        type: Annotated[
++            str | None,
++            Field(
++                description="Memory type: semantic, episodic, procedural, or working. Omit for all types."
++            ),
++        ] = None,
++        tags: MemoryTags = None,
++        research_thread_id: ResearchThreadId = None,
++        workspace: WorkspaceParam = None,
++        response_format: ResponseFormatParam = "markdown",
++    ) -> str:
++        """Retrieve the most relevant long-term memories for a query.
++
++        Use this before answering a question that may depend on facts the user
++        or assistant shared in earlier conversations.
++        """
++        resolved = await context.resolve(workspace)
++        payload = {
++            "query": query,
++            "top_k": max(1, min(top_k, 20)),
++            "type": type,
++            "tags": tags or [],
++            "research_thread_id": research_thread_id,
++        }
++        hits = await client.request(
++            "POST",
++            f"/workspaces/{resolved.id}/memories/search",
++            json=payload,
++        )
++        items = (hits or {}).get("items", [])
++        if response_format == "json":
++            return to_json(items)
++        return _render_recall(query, items)
++
++    @mcp.tool(
++        name="nowing_update_fact",
++        title="Update a memory",
++        annotations=UPDATE,
++        structured_output=False,
++    )
++    async def update_fact(
++        memory_id: MemoryId,
++        corrected_content: Annotated[
++            str,
++            Field(min_length=1, description="The corrected or updated memory text."),
++        ],
++        response_format: ResponseFormatParam = "markdown",
++    ) -> str:
++        """Correct an existing memory while preserving its previous version."""
++        memory = await client.request(
++            "PATCH",
++            f"/memories/{memory_id}",
++            json={"corrected_content": corrected_content},
++        )
++        if response_format == "json":
++            return to_json(memory)
++        return _render_memory(memory, action="Updated")
++
++    @mcp.tool(
++        name="nowing_continue_research",
++        title="Continue a research thread",
++        annotations=READ,
++        structured_output=False,
++    )
++    async def continue_research(
++        research_thread_id: ResearchThreadId = None,
++        query: Annotated[
++            str,
++            Field(description="Optional query to filter memories in the thread."),
++        ] = "",
++        top_k: TopK = 5,
++        workspace: WorkspaceParam = None,
++        response_format: ResponseFormatParam = "markdown",
++    ) -> str:
++        """Recall memories tied to a research thread to continue prior work.
++
++        Use this when the user asks to continue a research topic; it scopes
++        recall to the research thread and returns the most relevant context.
++        """
++        resolved = await context.resolve(workspace)
++        payload = {
++            "query": query or "",
++            "top_k": max(1, min(top_k, 20)),
++            "type": None,
++            "tags": [],
++            "research_thread_id": research_thread_id,
++        }
++        hits = await client.request(
++            "POST",
++            f"/workspaces/{resolved.id}/memories/search",
++            json=payload,
++        )
++        items = (hits or {}).get("items", [])
++        if response_format == "json":
++            return to_json(items)
++        return _render_recall(query or "research context", items)
++
++
++def _render_memory(memory: dict | None, action: str) -> str:
++    if not memory:
++        return f"{action} memory, but the response was empty."
++    lines = [
++        f"# {action} memory (id {memory.get('id')})",
++        f"- type: {memory.get('type')}",
++        f"- confidence: {memory.get('confidence', 1.0)}",
++        f"- updated: {memory.get('updated_at')}",
++        "",
++        clip(memory.get('content', '') or '(empty)'),
++    ]
++    if memory.get('previous_versions'):
++        lines.append("")
++        lines.append("_Previous versions preserved._")
++    return "\n".join(lines).strip()
++
++
++def _render_recall(query: str, items: list[dict]) -> str:
++    if not items:
++        return f'No memories found for "{query}".'
++    lines = [f'# {len(items)} result(s) for "{query}"', ""]
++    for hit in items:
++        lines.append(
++            f"- **id {hit.get('id')}** ({hit.get('type')}, "
++            f"confidence {hit.get('confidence', 1.0):.2f}): "
++            f"{clip(hit.get('content', '') or '(empty)', 500)}"
++        )
++    return "\n".join(lines).strip()
+diff --git a/nowing_mcp/mcp_server/features/memory/annotations.py b/nowing_mcp/mcp_server/features/memory/annotations.py
+new file mode 100644
+index 000000000..809140863
+--- /dev/null
++++ b/nowing_mcp/mcp_server/features/memory/annotations.py
+@@ -0,0 +1,45 @@
++"""Tool-call policy hints and shared parameter types for memory tools."""
++
++from __future__ import annotations
++
++from typing import Annotated
++
++from mcp.types import ToolAnnotations
++from pydantic import Field
++
++READ = ToolAnnotations(
++    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
++)
++WRITE = ToolAnnotations(
++    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False
++)
++UPDATE = ToolAnnotations(
++    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False
++)
++
++MemoryId = Annotated[
++    int,
++    Field(description="Memory id from nowing_recall or nowing_remember results."),
++]
++
++MemoryType = Annotated[
++    str,
++    Field(
++        description="Memory type: semantic, episodic, procedural, or working.",
++    ),
++]
++
++MemoryTags = Annotated[
++    list[str] | None,
++    Field(description="Optional keyword tags for filtering and recall."),
++]
++
++ResearchThreadId = Annotated[
++    int | None,
++    Field(description="Research thread id to scope memory search to."),
++]
++
++TopK = Annotated[
++    int,
++    Field(ge=1, le=20, description="Maximum memories to return."),
++]
+diff --git a/nowing_mcp/mcp_server/selfcheck.py b/nowing_mcp/mcp_server/selfcheck.py
+index 09d428707..1d4ad1a97 100644
+--- a/nowing_mcp/mcp_server/selfcheck.py
++++ b/nowing_mcp/mcp_server/selfcheck.py
+@@ -43,6 +43,11 @@ EXPECTED_TOOLS = {
+     "nowing_upload_file",
+     "nowing_update_document",
+     "nowing_delete_document",
++    # memory management
++    "nowing_remember",
++    "nowing_recall",
++    "nowing_update_fact",
++    "nowing_continue_research",
+ }
+ 
+ _MIN_DESCRIPTION_CHARS = 40
+diff --git a/nowing_mcp/mcp_server/server.py b/nowing_mcp/mcp_server/server.py
+index c524740b5..679818b71 100644
+--- a/nowing_mcp/mcp_server/server.py
++++ b/nowing_mcp/mcp_server/server.py
+@@ -17,7 +17,7 @@ from .config import Settings
+ from .core.client import NowingClient
+ from .core.errors import ToolError as WorkspaceToolError
+ from .core.workspace_context import WorkspaceContext
+-from .features import knowledge_base, scrapers, workspaces
++from .features import knowledge_base, memory, scrapers, workspaces
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -136,4 +136,5 @@ def build_server(settings: Settings) -> tuple[WorkspaceAwareFastMCP, NowingClien
+     workspaces.register(mcp, context)
+     scrapers.register(mcp, client, context)
+     knowledge_base.register(mcp, client, context)
++    memory.register(mcp, client, context)
+     return mcp, client
+diff --git a/nowing_mcp/tests/test_memory_tools.py b/nowing_mcp/tests/test_memory_tools.py
+index 074c0f236..890f37e55 100644
+--- a/nowing_mcp/tests/test_memory_tools.py
++++ b/nowing_mcp/tests/test_memory_tools.py
+@@ -19,7 +19,6 @@ _BACKEND_ROOT = os.path.abspath(
+ if _BACKEND_ROOT not in sys.path:
+     sys.path.insert(0, _BACKEND_ROOT)
+ 
+-from app.mcp_tools import MCP_TOOL_NAMES  # noqa: E402
+ from mcp.server.lowlevel.server import request_ctx as mcp_request_ctx  # noqa: E402
+ from mcp_server.config import Settings  # noqa: E402
+ from mcp_server.core.auth import identity  # noqa: E402
+@@ -93,7 +92,6 @@ def settings() -> Settings:
+     )
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: selfcheck must include memory tools")
+ def test_selfcheck_includes_memory_tools():
+     """Offline selfcheck catalog must include the four memory tools."""
+     from mcp_server.selfcheck import EXPECTED_TOOLS
+@@ -104,7 +102,6 @@ def test_selfcheck_includes_memory_tools():
+     assert "nowing_continue_research" in EXPECTED_TOOLS
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: memory tools must register")
+ def test_memory_tools_appear_in_manifest(settings):
+     """All four memory tools must appear in the offline tool manifest."""
+     mcp, _client = build_server(settings)
+@@ -116,7 +113,6 @@ def test_memory_tools_appear_in_manifest(settings):
+     assert "nowing_continue_research" in names
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: nowing_remember not implemented")
+ def test_remember_calls_create_memory_endpoint(monkeypatch, settings):
+     """nowing_remember calls POST /workspaces/{id}/memories and returns the saved memory."""
+     monkeypatch.setattr("mcp_server.server.NowingClient", FakeNowingClient)
+@@ -158,7 +154,6 @@ def test_remember_calls_create_memory_endpoint(monkeypatch, settings):
+     )
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: nowing_recall not implemented")
+ def test_recall_calls_search_endpoint(monkeypatch, settings):
+     """nowing_recall calls POST /workspaces/{id}/memories/search and returns hits."""
+     monkeypatch.setattr("mcp_server.server.NowingClient", FakeNowingClient)
+@@ -185,7 +180,6 @@ def test_recall_calls_search_endpoint(monkeypatch, settings):
+     )
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: nowing_update_fact not implemented")
+ def test_update_fact_calls_patch_endpoint(monkeypatch, settings):
+     """nowing_update_fact calls PATCH /memories/{id} and returns the updated memory."""
+     monkeypatch.setattr("mcp_server.server.NowingClient", FakeNowingClient)
+@@ -214,7 +208,6 @@ def test_update_fact_calls_patch_endpoint(monkeypatch, settings):
+     )
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: nowing_continue_research not implemented")
+ def test_continue_research_calls_search_with_thread(monkeypatch, settings):
+     """nowing_continue_research searches memories filtered by research_thread_id."""
+     monkeypatch.setattr("mcp_server.server.NowingClient", FakeNowingClient)
+@@ -241,7 +234,6 @@ def test_continue_research_calls_search_with_thread(monkeypatch, settings):
+     )
+ 
+ 
+-@pytest.mark.skip(reason="Story 4.5 red phase: workspace tool filtering for memory tools")
+ def test_disabled_memory_tool_is_hidden(monkeypatch, settings):
+     """A workspace that disables nowing_remember omits it from tools/list."""
+ 
+diff --git a/nowing_web/contracts/types/workspace.types.ts b/nowing_web/contracts/types/workspace.types.ts
+index 2ed943875..27beaa160 100644
+--- a/nowing_web/contracts/types/workspace.types.ts
++++ b/nowing_web/contracts/types/workspace.types.ts
+@@ -14,6 +14,7 @@ export const workspace = z.object({
+ 	document_retention_days: z.number().nullable().optional(),
+ 	auto_archive_enabled: z.boolean().optional().default(false),
+ 	document_retention_action: z.string().optional().default("archive"),
++	memory_auto_extract_enabled: z.boolean().optional().default(true),
+ 	member_count: z.number(),
+ 	is_owner: z.boolean(),
+ });
+@@ -65,6 +66,7 @@ export const updateWorkspaceRequest = z.object({
+ 			document_retention_days: true,
+ 			auto_archive_enabled: true,
+ 			document_retention_action: true,
++			memory_auto_extract_enabled: true,
+ 		})
+ 		.partial(),
+ });

@@ -29,6 +29,7 @@ from app.services import pii, wallet_credit
 from app.services.billing_event_service import record_signal_scan
 from app.services.jobs_aggregator.schemas import VnJobAggregateInput
 from app.services.memory.encryption import MemoryEncryptionService
+from app.tenant_context import set_request_tenant_context
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +213,9 @@ class SignalDetectionService:
         raw: dict[str, Any],
     ) -> SignalEvent | None:
         """Create a SignalEvent and its redacted Memory row."""
+        await set_request_tenant_context(
+            session, workspace_id=workspace_id, client_id=client_id
+        )
 
         confidence = max(0.0, min(100.0, float(raw.get("confidence", 0.0))))
         if confidence < input.confidence_threshold:

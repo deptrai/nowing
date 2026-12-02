@@ -1,0 +1,260 @@
+# Epic 8 — Workspace Billing & Usage Transparency
+
+[[entry]]
+id = 3
+type = "story"
+title = "Usage & Credit Dashboard"
+description = '''
+Dashboard xem usage/chi phí theo workspace/model/thời gian,, để tôi hiểu mình tiêu gì (dữ liệu `TokenUsage`/`credit_micros_balance` đã có, thiếu UI).
+
+Acceptance criteria (v6):
+Given: `TokenUsage` đã ghi, When: mở usage dashboard, Then: hiển thị aggregate theo workspace/model/`usage_type`/thời gian (gồm `memory_create`).
+And: buy-credits page hiển thị lịch sử, không chỉ current balance.
+Given: `TokenUsage` rỗng cho workspace/model/time range chọn hoặc credit wallet bị thiếu, When: dashboard load, Then: UI hiển thị `no_data`/`missing_wallet` state thay vì màn hình trắng.
+**UX Notes (nhẹ, brownfield):** bám pattern settings/buy-credits page hiện có trong `nowing_web/`; dashboard = bảng + biểu đồ aggregate theo workspace/model/thời gian. Cần contract đầy đủ → `bmad-ux`.
+_NFR-7 · FR-31 · AD-DEFER-5._
+'''
+verify = "hiển thị aggregate theo workspace/model/`usage_type`/thời gian (gồm `memory_create`)"
+covers = ["R64", "R86"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-3-usage-credit-dashboard"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Auto-Extract Spend/Budget Cap, Wallet Pre-Check & Rate-Limit"
+description = '''
+Spend budget cap + wallet pre-check + rate-limit theo thời gian cho auto-extract,, để chi phí dự đoán được khi auto-extract bật.
+
+Acceptance criteria (v6):
+Given: một workspace, When: vượt **spend budget cap** trong kỳ HOẶC ví không đủ (wallet pre-check **TRƯỚC** khi enqueue LLM call phụ), Then: extraction bị skip + log, không âm thầm đốt credit.
+And: rate-limit theo thời gian (ngoài `MAX_ITEMS=3` sẵn có); And: edge anonymous-chat (FR-17) attribution rõ ràng.
+Given: ví credit rỗng hoặc rate-limit window bị vượt, When: yêu cầu auto-extract, Then: extraction bị skip và emit counter `wallet_empty`/`rate_limited` thay vì âm thầm đốt credit.
+_AR-6 · RS-1. **Dep: 8.8** (kill-switch/flags đã có)._
+'''
+verify = "extraction bị skip + log, không âm thầm đốt credit"
+covers = ["R49", "R159"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-7-auto-extract-spend-budget-cap-wallet-pre-check-rat"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Auto-Extract Kill-Switch & Safe Default  `(mới)` `(đánh lại số từ 8.4a"
+description = '''
+Kill-switch tin cậy + default an toàn cho auto-extract,, để chi phí per-turn không kiểm soát dừng ngay lập tức.
+
+Acceptance criteria (v6):
+Given: `MEMORY_AUTO_EXTRACT_ENABLED` + `workspaces.memory_auto_extract_enabled`, When: đặt global kill-switch OFF, Then: không task extraction nào enqueue ở bất kỳ turn (verify `assistant_finalize`); không cần redeploy; có test.
+Given: một workspace, When: owner tắt riêng, Then: extraction dừng cho workspace đó, không ảnh hưởng khác.
+Given: default an toàn, When: tạo workspace mới, Then: `memory_auto_extract_enabled` default phản ánh policy đã chốt (OFF tới khi gates ship).
+Given: flag `MEMORY_AUTO_EXTRACT_ENABLED` bị thiếu trong config hoặc `workspaces.memory_auto_extract_enabled` là `NULL`, When: đánh giá auto-extract, Then: mặc định là `OFF` và log `missing_flag` để extraction không chạy bất ngờ.
+_AR-6 · FR-15. **Dep: none** (P0)._
+'''
+verify = "không task extraction nào enqueue ở bất kỳ turn (verify `assistant_finalize`); không cần redeploy; có test"
+covers = ["R47", "R146"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-8-auto-extract-kill-switch-safe-default-moi-anh-lai"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Memory Cost/Turn Observability  `(mới)` `(đánh lại số từ 8.5"
+description = '''
+Cost/turn của memory extraction/recall được đo,, để định lượng unit economics cloud trước khi pricing (SM-C2/RS-10).
+
+Acceptance criteria (v6):
+Given: turn có extraction/recall, When: hoàn tất, Then: ghi span + cost với `usage_type="memory_create"`, attribute workspace+user.
+And: aggregate cost/turn (auto-extract ON vs OFF) đo trên staging/beta → input cho pricing.
+Given: extraction/recall span thiếu `workspace_id`/`user_id` hoặc cost là `null`, When: observability aggregate chạy, Then: row được tag `invalid` và route đến dead-letter table thay vì làm corrupt dashboard.
+_AR-5 · SM-C2 · RS-10._
+'''
+verify = "ghi span + cost với `usage_type=\"memory_create\"`, attribute workspace+user"
+covers = ["R145", "R168"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-9-memory-cost-turn-observability-moi-anh-lai-so-tu-8"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Docs / README / Vision Sync  `(mới)` `(đánh lại số từ 8.6"
+description = '''
+README/docs to reflect the current research-memory vision and only shipped features,, để the repo does not look like vaporware with old positioning or removed features.
+
+Acceptance criteria (v6):
+Given: public docs contain outdated positioning or descriptions of removed features
+When: the docs are synced
+Then: they reflect the current "long-term research memory" vision and no longer describe removed features
+And: the one-sentence product promise and a quickstart guide are published
+And: removed features cannot reappear in the docs.
+Given: docs sync phát hiện placeholder token hoặc tên feature đã bị removed, When: CI docs-drift check chạy, Then: build fail với `docs_drift_detected` và chỉ đến file vi phạm.
+
+_Implementation hints (not AC):_ Keep `README.md`, `docs/`, and `project-overview.md` synced; include a CI docs-vs-code drift check to catch removed features like the Admin role or AI File Sorting.
+_OQ-6 · AR-10 · RS-5._
+'''
+verify = "they reflect the current \"long-term research memory\" vision and no longer describe removed features"
+covers = ["R150", "R163"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-10-docs-readme-vision-sync-moi-anh-lai-so-tu-8-6"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Admin UI for Global LLM Model Configuration"
+description = '''
+> **Implementation context (not AC):** global LLM configs currently load from YAML or a base64 `.env` variable at import time, with no UI or hot-reload. The existing `/global-model-connections` endpoint is read-only, and write endpoints block global connections. The `is_superuser` user flag already 
+
+Acceptance criteria (v6):
+Given: a non-superuser (including any workspace role)
+When: attempting to manage global chat models
+Then: the request is rejected with **403** — only superusers may manage global models, independently of workspace RBAC (FR-10 workspace roles remain unchanged).
+
+Given: a superuser opens the admin settings page
+When: they view the global models list
+Then: they see a merged list containing both file-backed models (from existing config) and DB-backed models (created via the UI) with a source label distinguishing them
+And: no real API key is returned to the client — only a boolean flag indicating whether a key is configured.
+
+Given: a superuser fills out the form to create a new global model
+When: they submit the form
+Then: the new global model is created in the DB and becomes available in the Auto mode pool immediately without requiring a backend restart or a configuration file change.
+
+Given: a DB-backed global model
+When: a superuser edits its name, price, or enabled status, or deletes it
+Then: the change takes effect for subsequent chat calls, and deleted models no longer appear in the Auto mode pool.
+
+Given: a file-backed global model
+When: a superuser views it in the UI
+Then: it is read-only except for a temporary enable/disable toggle, with no field edits or delete allowed through the UI (operator-owned file config remains the source of truth).
+
+Given: a superuser has entered the provider, API key, and model name for a new global model draft
+When: they click "Test connection"
+Then: the system calls the provider once and reports success or failure clearly before the model can be saved.
+
+_Implementation hints (not AC — story 8.11 has no file paths in AC):_
+- Thêm dependency `require_superuser()` trong `app/users.py`, song song `require_session_context`/`get_auth_context` hiện có — kiểm tra `AuthContext.user.is_superuser`.
+- Mở endpoint mới (không sửa route cũ đang chặn `GLOBAL` cho user thường) dưới path riêng, ví dụ `/admin/global-model-connections`, dùng `require_superuser()` làm dependency; hoặc thêm nhánh rẽ trong route hiện có khi `scope == GLOBAL` **và** caller là superuser — chọn một, ghi lại trong story file.
+- Mở rộng `materialize_global_model_catalog()` (`app/services/global_model_catalog.py`) để merge thêm `Connection`/`Model` rows có `scope == GLOBAL` từ DB vào cùng `GLOBAL_CONNECTIONS`/`GLOBAL_MODELS`, bên cạnh nguồn YAML/env hiện tại.
+- Sau mỗi CRUD của admin, gọi `refresh_global_model_catalog()` (đã tồn tại, hiện chỉ gọi sau OpenRouter refresh ở `initialize_openrouter_integration()`) để hot-reload — đây là seam có sẵn, không cần dựng mới.
+- Billing: field cost phải map đúng vào `litellm_params.input_cost_per_token`/`output_cost_per_token` để `pricing_registration.py` đăng ký giá cho LiteLLM (đúng cơ chế `AD-8`, không phải giá phẳng).
+- FE: trang mới, tái dùng component ở `nowing_web/components/settings/model-connections/` (provider picker, connect form) nhưng đặt ở route cấp platform (không phải `/dashboard/[workspace_id]/...`), gate bằng `user.is_superuser` phía client (defense-in-depth, không thay cho check backend).
+
+_References: FR-41 · AD-8 (cost registration) · AD-9 (mở rộng — không đổi 3 role cấp workspace) · `model_connections_routes.py` · `app/config/__init__.py` (`load_global_llm_configs`, `refresh_global_model_catalog`) · `app/services/global_model_catalog.py`._
+'''
+verify = "the request is rejected with **403** — only superusers may manage global models, independently of workspace RBAC (FR-10 workspace roles remain unchanged)"
+covers = ["R5", "R65"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-11-admin-ui-for-global-llm-model-configuration"
+
+[[entry]]
+id = "11followup"
+type = "story"
+title = "Admin Model Config Hardening"
+description = '''
+Admin model config có provider validation + pagination,, để config không corrupt và list không chậm khi scale.
+
+Acceptance criteria (v6):
+Given: a superuser creates or updates a global model connection with a provider name,
+When: the form is submitted,
+Then: the backend validates the provider against the known provider enum and rejects with a `provider_not_supported` error if the provider is not in the allow-list.
+
+Given: the global model connection count exceeds the configured `ADMIN_MODEL_LIST_PAGE_SIZE` (default 1000),
+When: a superuser calls the admin list endpoint with `limit` and `offset` query parameters,
+Then: it returns the requested page, includes a total count, and rejects `limit` values above a server-side maximum.
+
+Given: a duplicate provider + model name pair is submitted,
+When: the create/update request is processed,
+Then: the backend returns a `409 Conflict` with a clear message instead of inserting a duplicate row.
+
+_Source: code review defer items từ 8-11. Priority: P3. Effort: 1 day. Trigger: khi connections > 1000. API key trim + provider change block đã patched._
+'''
+verify = "the backend validates the provider against the known provider enum and rejects with a `provider_not_supported` error if the provider is not in the allow-list"
+covers = ["R150", "R145", "R146", "R63", "R64", "R65", "R86", "R168", "R163"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-11-followup-admin-model-config-hardening"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Workspace Limits"
+description = '''
+To enforce per-workspace limits (documents, members, storage, runs),, để i can offer tiered plans and prevent abuse on the cloud offering.
+
+Acceptance criteria (v6):
+Given: a workspace on a free/team/enterprise plan, When: it reaches a limit, Then: subsequent operations are blocked with a clear upgrade message.
+Given: the workspace settings, When: an admin opens it, Then: they see current usage vs limits and an upgrade CTA.
+And: limits are enforced backend-side (not just UI); And: anonymous/self-host defaults keep existing behavior.
+Given: workspace chưa có plan cấu hình hoặc metadata limit bị thiếu, When: operation bị gate, Then: nó bị denied với `plan_missing` và message rõ ràng yêu cầu admin cấu hình.
+
+**Kỹ thuật:** add `WorkspaceLimit` / plan config, gate document upload, member invite, and run creation; expose usage/limit API; build settings UI.
+_FR-3 · FR-30 · upstream PR #1609._
+'''
+verify = "subsequent operations are blocked with a clear upgrade message"
+covers = ["R63"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-12-workspace-limits"
+
+[[entry]]
+id = 13
+type = "story"
+title = "PostHog Product Analytics"
+description = '''
+PostHog analytics integrated into the web app,, để i can understand user flows, feature adoption, and retention.
+
+Acceptance criteria (v6):
+Given: `NEXT_PUBLIC_POSTHOG_KEY` and `NEXT_PUBLIC_POSTHOG_HOST` are configured, When: the web app loads, Then: PostHog is initialized and captures pageviews and key events.
+Given: a superuser, When: viewing analytics, Then: identifiable data is hashed/anonymized and no API keys or workspace content is sent.
+Given: `NEXT_PUBLIC_POSTHOG_KEY` bị thiếu hoặc PostHog unavailable (network error/5xx), When: web app load, Then: analytics initialization fail gracefully, pageviews vẫn hoạt động, và log `posthog_unavailable`.
+
+**Kỹ thuật:** add `@posthog-js` (if not already), initialize in layout, wrap key events, keep server-side observability separate.
+_NFR-3 · upstream PR #1622._
+'''
+verify = "PostHog is initialized and captures pageviews and key events"
+covers = ["R150", "R145", "R146", "R63", "R64", "R65", "R86", "R168", "R163"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-13-posthog-product-analytics"
+
+[[entry]]
+id = 14
+type = "story"
+title = "Usage & Credit Dashboard v2"
+description = '''
+The existing Usage & Credit Dashboard to show cost per turn and to expose a per-workspace auto-extract budget toggle,, để i can control spend and avoid surprise bills from memory extraction.
+
+Acceptance criteria (v6):
+Given: the workspace owner opens the existing `Usage & Credit` dashboard (Story 8.3), When: the page loads, Then: it extends the current view with a per-turn cost breakdown: auto-extract LLM tokens, embedding tokens, and recall tokens, sourced from `TokenUsage` and reconciled with `credit_transactions`.
+
+Given: a `TokenUsage` row is missing `workspace_id` or `cost_micros`, When: the dashboard queries the data, Then: it excludes incomplete rows and logs a `usage_reconcile_warning` rather than inflating totals.
+
+Given: auto-extract is enabled for the workspace, When: the owner sets an item cap, spend cap, or wallet pre-check via a new budget toggle, Then: the existing kill-switch/guardrails (Story 8.7) enforce those limits and surface a warning when 80% of the cap is reached.
+
+Given: the cost dashboard is open, When: the owner hovers a bar, Then: it shows the capability (e.g. `chainlens.research`, `memory.extraction`, `memory.recall`) and the resolved model, and the value created (memories created, citations generated) alongside the cost.
+
+And: the dashboard reuses the existing `workspace_limits` and `credit_wallet` infrastructure from 8.3/8.7 so it does not duplicate ledgers.
+
+_UX-DR-PRFAQ-4 · AR-5 · AR-6 · FR-31 · NFR-7 · Story 8.3 v2 extension._
+'''
+verify = "it extends the current view with a per-turn cost breakdown: auto-extract LLM tokens, embedding tokens, and recall tokens, sourced from `TokenUsage` and reconciled with `credit_transactions`"
+covers = ["R64", "R86", "R145", "R146"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-14-usage-credit-dashboard-v2"
+

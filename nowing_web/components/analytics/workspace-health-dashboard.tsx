@@ -148,9 +148,9 @@ export function WorkspaceHealthDashboard({ workspaceId }: WorkspaceHealthDashboa
 				range === "custom" ? customStartDate : undefined,
 				range === "custom" ? customEndDate : undefined
 			);
-			toast.success(`Exported health metrics (${format.toUpperCase()})`);
+			toast.success(t("exported_metrics", { format: format.toUpperCase() }));
 		} catch (_err) {
-			toast.error("Failed to export metrics. Please try again.");
+			toast.error(t("export_metrics_failed"));
 		} finally {
 			setIsExporting(false);
 		}

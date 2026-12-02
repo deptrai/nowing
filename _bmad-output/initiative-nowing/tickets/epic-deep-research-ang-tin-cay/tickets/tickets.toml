@@ -1,0 +1,435 @@
+# Epic 9 — Deep Research đáng tin cậy
+
+[[entry]]
+id = "1a"
+type = "story"
+title = "Research Degradation & Self-Host Independence"
+description = '''
+Nowing dùng được đầy đủ **mà không cần** deep-research engine, và deep research **không hard-fail** khi engine chậm/chết/chưa cấu hình,, để tôi không cài xong mới phát hiện một tính năng vỡ, và đường OSS/PLG không sụp.
+
+Acceptance criteria (v6):
+Given: the deep-research engine times out or returns a 5xx error
+When: a deep-research request is made
+Then: Nowing **degrades** to its hybrid-search retriever and returns an explicit `partial` (some evidence) or `engine_unavailable` (none) status
+And: **không bịa citation**, không giả vờ là câu trả lời đầy đủ; trạng thái degrade hiển thị được cho user/agent.
+
+Given: a self-hosted instance has the deep-research engine unconfigured
+When: a user uses Nowing
+Then: all other features work normally; deep research returns `engine_unavailable` with setup instructions
+And: không có exception chưa bắt, không có 500.
+
+Given: the engine emits `partial`/`insufficientEvidence` events carrying an explicit `reason`
+When: parsing the SSE stream
+Then: Nowing maps those events to a `partial` state and surfaces the `reason` to the user/agent
+And: it no longer infers the state from a heuristic that conflates "no evidence" with "broken stream".
+
+Given: the engine emits periodic `heartbeat` events
+When: a stream is in progress
+Then: Nowing uses those heartbeats to distinguish "still running" from "dead", instead of relying solely on a fixed timeout.
+
+Given: the success, timeout-degrade, and unconfigured branches
+When: the test suite runs
+Then: all three branches are covered by tests.
+
+Given: the deep-research engine is closed-source and Nowing is public (OSS/Cloud boundary, D5)
+When: the repo is reviewed before going public
+Then: this story is done first, and all setup docs clearly state that deep research is a cloud capability in Phase 1
+And: self-hosters are not left to discover the feature is unavailable only after install.
+
+_Implementation hints (not AC):_
+- Timeout/degrade threshold is configured by `CHAINLENS_REQUEST_TIMEOUT_SECONDS` (default 300s) and routes to the existing hybrid-search retriever under `app/retriever/`.
+- Verify the exact `partial`/`insufficientEvidence` event shapes in ChainLens `api.ts:1299-1309`.
+- Update `README.md`, `docker/`, and `.env.example` to document deep research as a cloud-only Phase 1 capability.
+
+_FR-38 · AD-15 · D5. Files: `app/capabilities/chainlens/research/executor.py`, `app/retriever/`, `tests/unit/capabilities/chainlens/`, `docker/`, `.env.example`._
+'''
+verify = "Nowing **degrades** to its hybrid-search retriever and returns an explicit `partial` (some evidence) or `engine_unavailable` (none) status"
+covers = ["R70"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "9-1a-research-degradation-self-host-independence"
+
+[[entry]]
+id = "1b"
+type = "story"
+title = "Research Contract Regression Guard"
+description = '''
+Contract với deep-research engine được khoá bằng test trong CI,, để engine đổi format thì tôi biết trước khi vỡ production, chứ không phát hiện qua báo lỗi của user.
+
+Acceptance criteria (v6):
+Given: the research SSE contract (request and response shapes)
+When: CI runs
+Then: a contract regression test locks both the request shape and the SSE parse behavior (block create/replace, patch application, terminal marker, error event, metadata)
+And: the test fails if the engine changes format, so regressions are caught before production.
+
+Given: a query longer than the configured maximum length
+When: it is sent
+Then: it is clamped before calling the engine.
+
+Given: a response with multiple sources
+When: parsing the SSE
+Then: the `sources[]` array preserves citation order so it maps correctly to the citation UI.
+
+Given: the documented contract does not match the real engine format
+When: tests are written and docs are fixed
+Then: the contract test and all related docs reflect the real wire format, not the outdated documentation
+And: any dead parser branch is removed or clearly marked as defensive-only
+And: tests are driven by the real format, not the outdated docs.
+
+Given: the upstream engine provides a shared golden SSE contract fixture
+When: writing Nowing's contract tests
+Then: Nowing reuses or imports that fixture instead of creating a second one
+And: the team proposes a shared golden JSON export that both sides consume.
+
+_Implementation hints (not AC):_
+- The current query clamp limit is `MAX_QUERY_LENGTH = 500`.
+- The real SSE format is data-only frames with `type` inside JSON; terminal marker is `{"type":"done"}`; there is no `event:` or `data: [DONE]` line.
+- Patches apply RFC6902 JSON Patch to `/data` inside the block.
+- ChainLens issue `42-2` already has `apps/api/src/search/__tests__/fixtures/nowing-sse-parser.ts`, a mirror parser using `rfc6902 applyPatch`; reuse or sync with it.
+- Remove or mark as defensive-only the dead `event:` branch in `_parse_sse`.
+- Update PRD §4.9 FR-24, `AD-15`, and SCP §3 to match the real SSE format.
+
+_FR-24 · AD-15 · OQ-7(1)+(4). Files: `tests/unit/capabilities/chainlens/research/test_executor.py`, `app/capabilities/chainlens/research/executor.py` (gỡ nhánh `event:`), PRD §4.9, `AD-15`. **Đối ứng ChainLens:** `42-2`._
+'''
+verify = "a contract regression test locks both the request shape and the SSE parse behavior (block create/replace, patch application, terminal marker, error event, metadata)"
+covers = ["R68"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "9-1b-research-contract-regression-guard"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Deep-Research Cost Metering"
+description = '''
+Cost mỗi deep-research call được ghi theo **cost thật engine báo về**, không theo hằng số env,, để pricing/subscription có cost basis thật thay vì phỏng đoán sai 2–3×.
+
+Acceptance criteria (v6):
+Given: the engine reports a real `costDollars` value in the terminal SSE event
+When: a deep-research call completes
+Then: the executor records a usage entry for the call with the call scope (workspace, user, thread) and the real cost
+And: the executor records `cost_basis`, `resolved_mode`, `model`, `tokens_total`, `tokens_prompt`, and `tokens_completion`
+And: the wallet is debited using that real cost.
+
+Given: the engine does not emit a cost (old version or error)
+When: the call completes
+Then: the executor falls back to a configured flat micros-per-call rate and logs a warning
+And: the flat billing unit is no longer treated as the source of truth.
+
+Given: real cost data exists
+When: querying aggregate usage
+Then: cost per call by mode and fallback rate are measurable, and the data feeds the usage dashboard when available.
+
+Given: the engine reports `costDollars` with `estimated: true`
+When: the call completes
+Then: the executor records `cost_basis = "estimated"` and does not treat the number as final for pricing decisions.
+
+Given: the engine reports `costDollars` with `estimated: false` (ChainLens 34.1)
+When: the call completes
+Then: the executor records `cost_basis = "actual"` and uses it for wallet debit and pricing analysis.
+
+Given: real cost data is not yet available
+When: someone proposes finalizing subscription pricing
+Then: the proposal is blocked until 9.2 and 8.7 provide real numbers.
+
+_Implementation hints (not AC):_
+- The current flat rate is `CHAINLENS_QUERY_MICROS_PER_CALL = 5000` in `app/config/__init__.py`; it under-meters quality/deep modes 2.1–3.3×.
+- Fields to update: parse `costDollars` from the terminal SSE event; write `TokenUsage.usage_type="deep_research"` with `workspace_id`/`user_id`/`thread_id`; debit wallet via `app/capabilities/core/billing.py`.
+- Deprecate `BillingUnit.CHAINLENS_QUERY` as the source of truth.
+
+_FR-37 · AD-8(amended) · AD-15 · SM-11a · OQ-7(3). Files: `app/capabilities/chainlens/research/executor.py`, `app/capabilities/core/billing.py`, `app/capabilities/core/types.py`, `app/services/token_tracking_service.py`._
+'''
+verify = "the executor records a usage entry for the call with the call scope (workspace, user, thread) and the real cost"
+covers = ["R69"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "9-2-deep-research-cost-metering"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Latency Budget & State A→B Gate"
+description = '''
+Đo latency deep-research **từ phía Nowing** và có đường async deliverable làm sàn,, để không cược vào giả định latency theo chiều nào, và biết đúng lúc nào được bật sync chat-mode.
+
+Acceptance criteria (v6):
+Given: deep research chạy qua Nowing
+When: hoàn tất hoặc fail
+Then: Nowing ghi p50/p95 latency **per mode** từ phía mình (SM-11b) + fallback rate (SM-11c) — không chờ engine tự báo.
+
+> **✅ Thu hẹp theo `AD-17` (2026-07-25, giải readiness U-1/U-2).** **Cải chính:** hạ tầng async **đã có end-to-end** — `?mode=async` → 202 + `X-Run-Id`, SSE `GET .../runs/{id}/events`, ring buffer replay 500 event, cancel, history; và **web đã có typed client** (`scrapers-api.service.ts:68`). `chainlens.research` **đã nằm sau door đó**. ⇒ Story này **KHÔNG xây flow mới**, chỉ làm 3 việc còn thiếu thật (dưới) + đo lường + ngưỡng.
+> **U-2 chốt:** delivery đi **SSE**; **KHÔNG** thêm `runs` vào `ZERO_PUBLICATION` (bảng log lớn, TTL 30 ngày, `output_text` JSONL — `AD-5` giữ nguyên phạm vi).
+
+Given: State A và async door đã tồn tại
+When: user/agent yêu cầu deep research
+Then: dùng **đúng door sẵn có** (`?mode=async` + SSE `runs/{id}/events`) — không tạo bảng job mới, không tạo endpoint progress mới.
+
+Given: `run_event_bus` hiện **single-process** (`events.py` tự ghi: *"a multi-worker deployment needs Redis pub/sub … behind this same interface"*)
+When: API chạy nhiều replica/worker
+Then: đặt **Redis pub/sub** sau **cùng interface** `run_event_bus` (Redis đã có cho Celery, `AD-4`); **không đổi call-site**
+And: có test: client tail SSE ở replica A **thấy được** event của run chạy ở replica B
+And: đây là **tiền đề trước khi bật deep-research async trên môi trường nhiều replica** — thiếu nó thì mất event **im lặng, không lỗi**.
+
+Given: agent door hiện **SYNC** (`app/capabilities/core/access/agent.py` gọi executor inline, không có `mode`)
+When: agent gọi deep research trong một chat turn
+Then: agent **submit rồi trả về** `run_id` + thông báo đang chạy; chat turn kết thúc, **không** chặn tới 300s
+And: đây là **phần khó nhất của story này** — transport đã xong, chỗ block nằm ở agent door.
+
+Given: `run.finished` chỉ là event trên bus (grep `Notification|notify` trong `rest.py`/`runs.py` = 0 hit) và kết quả nằm trong `runs.output_text` (TTL 30 ngày)
+When: một deep research hoàn tất
+Then: emit `Notification` (bảng `notifications` đã có ở `app/notifications/persistence.py` và **đã nằm trong `ZERO_PUBLICATION`** → realtime sẵn)
+And: nếu user yêu cầu, persist kết quả thành **deliverable hạng nhất**, không dựa vào TTL của `runs`.
+
+Given: mode default hiện là `quality` (D3: đổi sang `balanced`)
+When: apply đổi default
+Then: `balanced` là default; `quality` là opt-in tường minh (deep-research/deliverable request)
+And: validate chất lượng trên `nowing_evals`; nếu hồi quy đáng kể → revert `quality` và **ghi lại lý do**
+And: reversible qua env var.
+
+Given: `DEEP_RESEARCH_SYNC_CHAT_MODE_ENABLED` is off
+When: agent or REST requests deep research
+Then: `chainlens.research` is forced to async mode; sync requests are rejected or downgraded.
+
+Given: State B conditions are met
+When: enabling sync chat-mode
+Then: enable only behind `DEEP_RESEARCH_SYNC_CHAT_MODE_ENABLED`, keep async path intact, and allow sync only for `speed`/`balanced` modes; `quality`/`deep-research`/`deep-reasoning` remain async-only.
+
+Given: ChainLens 34.1 full-pipeline cost telemetry (target 2026-08-19), a rerun of 29-5 with `deepseek-v3.2`, and a clean Nowing e2e benchmark
+When: p95 `balanced` latency is ≤ 30s and cost per mode is within 2× of PRD targets or async-only is documented
+Then: PO may ratify State B and flip the feature flag.
+
+**Deliverable tài liệu (không phải AC — sửa readiness Q-5):** story này **xuất ra** một quyết định ngưỡng p95 + định nghĩa cổng A→B, ghi vào NFR-9. Trước đây điều này bị viết thành AC (*"Then định nghĩa ngưỡng cụ thể"*) → AC tự tham chiếu, không verify được. Ngưỡng vẫn phải đặt **sau** khi có baseline đo được (kỷ luật đúng: không đặt ngưỡng trước khi đo — đó là lỗi của NFR6 phía ChainLens); nhưng nó là *sản phẩm đầu ra*, không phải *tiêu chí nghiệm thu*.
+
+> **✅ Cải chính U-3 (2026-07-25, sau khi verify code ChainLens — OQ-7 câu 4 đã RÚT).** Readiness ghi *"progress chỉ có 2 event, phải chờ engine emit thêm"*. **Sai.** ChainLens **đã emit progress từ trước**: `api.ts:414` (`requestAcceptedAt`, `firstProgressAt`) · `api.ts:1298` (`+evidenceReadyAt`) · `api.ts:221` (`+firstFactualChunkAt`) · `api.ts:1299` (`evidence_ready` kèm `sources`) · cộng `synthesizing`, `heartbeat`. **Parser Nowing bỏ hết** — `_parse_sse` chỉ dispatch 4 type (`error`/`done`/`block`/`updateBlock`), block chỉ đọc `text` + `source`. ⇒ **Không chờ ChainLens.** Đây là việc của story này.
+
+Given: ChainLens đã emit `{type:'progress', requestAcceptedAt, firstProgressAt, evidenceReadyAt?, firstFactualChunkAt?}`, `{type:'evidence_ready', sources}`, `{type:'synthesizing'}`
+When: Nowing parse SSE
+Then: map các event đó sang `emit_progress(phase, message)` để chúng chảy vào `run_event_bus` (`AD-17`) và tới UI
+And: UX progress-first có nội dung thật để hiển thị, không phải *"Researching…"* rồi đứng im vài phút
+And: `firstFactualChunkAt` dùng làm mốc TTFB đo được cho SM-11b.
+
+> **🆕 Extend 2026-08-08 (SCP `sprint-change-proposal-2026-08-08.md`):** Story 9.3 built async door + notification nhưng **result + citations không flow back to chat thread**. `run.finished` event chỉ chứa metadata (`run_id`, `status`, `item_count`) — không chứa output hay `sources[]`. Chat streaming flow (`event_relay.py`) **không subscribe `run_event_bus`**. Khi async research hoàn tất (57-198s), user phải navigate runs page để xem result — FR-24 "câu trả lời tổng hợp có trích dẫn" **VIOLATED** cho async mode. Append ACs dưới đây.
+
+**Acceptance Criteria (appended 2026-08-08 — Async research result + citation delivery to chat):**
+
+Given: an async ChainLens research run completes successfully, When: `run.finished` fires, Then: the research answer + sources[] are delivered back to the originating chat thread as a new assistant message with `[citation:url]` markers.
+Given: the async run was initiated from a chat turn, When: it completes, Then: the user sees the synthesized answer with clickable URL citation chi
+'''
+verify = "Nowing ghi p50/p95 latency **per mode** từ phía mình (SM-11b) + fallback rate (SM-11c) — không chờ engine tự báo"
+covers = ["R68", "R88"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "9-3-latency-budget-state-a-b-gate"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Docs"
+description = '''
+Docs nói rõ Nowing là sản phẩm, deep research là năng lực hosted, và Nowing dùng được mà không có nó,, để tôi không cài xong mới phát hiện một tính năng vỡ.
+
+Acceptance criteria (v6):
+Given: README/`docs/` hiện pre-pivot và không nói gì về ranh giới
+When: sync
+Then: có mục **Nowing = sản phẩm** + **deep research chạy trên hosted engine của Nowing**
+And: gọi engine là *"Nowing's hosted deep-research engine"* — **KHÔNG** nêu tên ChainLens ở bất kỳ tài liệu công khai nào (NG-3, D5)
+And: nêu **non-goals** (NG-1 không bán research data / không owned index; NG-2 không parity consumer).
+
+Given: ranh giới OSS/Cloud (D5)
+When: người self-host đọc README
+Then: có **bảng feature self-host vs cloud** ghi thẳng: deep open-web research là năng lực cloud (Phase 1)
+And: `docker/` + `.env.example` nói rõ Nowing chạy đầy đủ **không cần** engine; nếu không cấu hình thì deep research trả `engine_unavailable` (FR-38)
+And: không có hướng dẫn nào ngụ ý self-host tự dựng được engine.
+
+Given: repo dùng dual-license (`AD-16`): Apache-2.0 cho core, **BSL 1.1** cho `nowing_backend/app/proprietary/**`
+When: viết README/landing/docs
+Then: **KHÔNG** gọi cả sản phẩm là "open source" — BSL tự tuyên bố không phải OSS; dùng *"Apache-2.0 core + BSL 1.1 crawler engine"*
+And: nói rõ BSL cho phép production use nhưng cấm bán lại dạng hosted/managed service — kể thẳng, không lấp liếm.
+
+Given: luật messaging ở `briefs/brief-Nowing-2026-07-25/brief.md` §7
+When: viết README/landing
+Then: copy tuân thủ bảng NÓI/KHÔNG NÓI: chỉ tiếng Anh · không gọi tên đối thủ · không dẫn bằng "citations" · không định vị VN/tiếng Việt · không nêu tên engine.
+
+_OQ-6(mở rộng) · AR-10 · FR-38 · D5 · NG-1/2/3. Phối hợp với Story 8.10 (vision sync) — nên làm cùng một lượt. Nguồn copy: `briefs/brief-Nowing-2026-07-25/brief.md` §1, §5.1, §7, §8._
+'''
+verify = "có mục **Nowing = sản phẩm** + **deep research chạy trên hosted engine của Nowing**"
+covers = ["R70", "R150"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "9-4-docs"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Metered Deep-Research Endpoint cho Self-Host"
+description = '''
+Trả tiền theo call để dùng deep research trên bản self-host,, để tôi không phải chuyển sang cloud chỉ vì một năng lực.
+
+Acceptance criteria (v6):
+As a self-hoster,
+I want trả tiền theo call để dùng deep research trên bản self-host,
+So that tôi không phải chuyển sang cloud chỉ vì một năng lực.
+> **Trạng thái: deferred.** Đây là **Phase 2** của D5. Mở khi (a) có số self-host thật, và (b) story `9.2` cho số cost để định giá. Không build trước hai điều đó.
+>
+> **Approval criteria (readiness audit 2026-08-08):** Story 9.5 requires a new SCP before dev can start. SCP must address: (1) self-host demand evidence (≥5 self-host instances requesting deep research), (2) pricing model (metered per-call vs subscription), (3) abuse prevention design, (4) revenue attribution to Nowing Cloud vs engine. Without SCP approval, this story remains deferred indefinitely.
+>
+> **Dependency note:** Story 9.5 requires Story 9.6 (Memory Provenance & Re-Validation) provenance recipe for any metered deep-research output that must be traceable and re-validated. This is a hard dependency, but 9.5 remains deferred until the SCP is approved.
+
+**Given** Phase 2 được phê duyệt
+**When** self-host gọi deep research
+**Then** request đi theo đường `self-host Nowing → Nowing Cloud API (metered, key theo account) → engine (vẫn 1 service key)`
+**And** **CẤM** `self-host → engine trực tiếp` — cách đó biến engine thành public multi-tenant SaaS có end-user auth, phá `ADR-CHAINLENS-AS-NOWING-MICROSERVICE` §4/§5 và SCP v4 de-scope
+**And** metering/quota/chống abuse nằm ở Nowing Cloud (tái dụng account + credit wallet, `AD-8`), không nằm ở engine.
+
+**Given** self-host không có key Nowing Cloud
+**When** gọi deep research
+**Then** hành vi giữ nguyên như Phase 1 — `engine_unavailable`, không hard-fail (FR-38).
+
+_D5 · AD-15 · AD-8 · FR-37/FR-38. **Đã loại (không mở lại mà không có SCP mới):** phát hành binary/Docker closed-source của engine._
+
+> **✅ Gộp story 2026-08-05 (readiness fix):** `9.6a` và `9.6b` được gộp thành story 9.6 duy nhất — provenance recipe và re-validation API là hai nhóm AC trong cùng một story, không còn forward dependency.
+'''
+verify = "request đi theo đường `self-host Nowing → Nowing Cloud API (metered, key theo account) → engine (vẫn 1 service key)`"
+covers = ["R69", "R70"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "9-5-metered-deep-research-endpoint-cho-self-host"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Memory Provenance & Re-Validation"
+description = '''
+Memories created from scraped data to be traceable and re-executable,, để the system knows when a fact is stale instead of returning outdated information with a citation.
+
+Acceptance criteria (v6):
+As an agent hoặc người dùng,
+I want memories created from scraped data to be traceable and re-executable,
+So that the system knows when a fact is stale instead of returning outdated information with a citation.
+> **Đây là tiền đề của differentiator "memory có nguồn sống, tự re-validate"** — thứ phân biệt Nowing sau khi "memory có citation" thành table-stakes (5 bên ship trong 90 ngày, xem brief §4). Nền tảng đắt nhất **đã có**: `Run` lưu `capability` + `input` JSONB nên re-execute được chính xác. Chỉ bị chặn ở 3 chỗ nhỏ.
+1. `Memory.source_id` = `Integer` (`db.py:2077`) vs `Run.id` = `UUID` (`db.py:3155`) → không lưu được link
+2. Không có code nào ghi `MemorySourceType.SCRAPER_RUN` — enum khai báo ở `db.py:572` rồi bỏ đó
+3. `RUNS_RETENTION_DAYS = 30` (`capabilities/core/runs.py:33`) → re-validate hỏng sau một tháng
+> **✅ Quyết định kiến trúc đã chốt — `AD-11.1` (2026-07-25, giải readiness Q-2).** AC trước đây chứa *"chọn một trong hai, ghi lý do trong ADR"* → không testable, dev không biết verify gì. Nay đã chốt: **`Memory` tự chứa recipe**; **KHÔNG** dùng retention có điều kiện cho `runs`.
+
+**Given** `Memory.source_id` là Integer (`db.py:2077`) vs `Run.id` = UUID (`db.py:3155`)
+**When** thêm khả năng re-validate
+**Then** `Memory` có **`source_capability`** (String), **`source_input`** (JSONB), **`source_run_id`** (UUID nullable, **không FK cứng** — `Run` được phép biến mất)
+**And** `Memory.source_id` (Integer) **giữ nguyên** cho nguồn `document`/`chat_message` — không đổi kiểu cột đó
+**And** có migration + test không hồi quy cho hai nguồn cũ.
+
+**Given** auto-extract chạy trên một chat turn có kết quả scrape
+**When** tạo memory từ đó
+**Then** set `source_type = SCRAPER_RUN` + **sao chép** `capability` và `input` từ `Run` vào `Memory` + ghi `source_run_id`.
+
+**Given** `RUNS_RETENTION_DAYS = 30` và cleanup cơ hội `_maybe_cleanup`
+**When** `Run` bị xoá sau 30 ngày
+**Then** memory tham chiếu nó **vẫn re-validate được** (đã có recipe riêng)
+**And** cleanup `runs` **KHÔNG** được sửa thành có điều kiện — không join sang `memories`.
+
+**Given** `source_input` là snapshot bất biến
+**When** ai đó muốn đổi truy vấn
+**Then** tạo memory mới, **không** mutate recipe cũ (mutate làm "re-validate" mất nghĩa).
+
+**Acceptance Criteria (re-validation API):**
+
+**Given** một memory có `source_capability` + `source_input`
+**When** gọi `revalidate(memory_id)`
+**Then** chạy lại capability với input đó → so sánh kết quả với `content`
+**And** nếu khớp → cập nhật timestamp "last verified"; nếu lệch → hạ `confidence` **và** tạo `MemoryVersion` ghi lại thay đổi
+**And** **không** tự động xoá memory cũ (giữ kỷ luật FR-34 — không xoá cứng).
+
+**Given** memory nguồn `document`/`chat_message` (không có recipe)
+**When** gọi `revalidate`
+**Then** trả trạng thái tường minh "không re-validate được cho nguồn này", **không** lỗi 500.
+
+**Given** re-validate gọi lại một capability có phí
+**When** chạy
+**Then** chi phí được meter như một capability call bình thường (`AD-8`) — không có đường tính phí ẩn.
+
+**Given** `Run` gốc đã bị xoá sau 30 ngày
+**When** gọi `revalidate`
+**Then** vẫn chạy được (recipe nằm trong `Memory` theo `AD-11.1`)
+
+_FR-39 · **`AD-11.1`** · FR-34 · AD-8. **Ưu tiên:** không chặn launch, nhưng **P0 nếu muốn kể câu chuyện re-validation** — xem brief §4, §8, §12 H-3._
+'''
+verify = "`Memory` có **`source_capability`** (String), **`source_input`** (JSONB), **`source_run_id`** (UUID nullable, **không FK cứng** — `Run` được phép biến mất)"
+covers = ["R42", "R71"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "9-6-memory-provenance-re-validation"
+
+[[entry]]
+id = "6followup"
+type = "story"
+title = "Re-Validation Hardening"
+description = '''
+Revalidation có DB constraint + concurrent safety + output limits + test robustness,, để confidence không corrupt và revalidation robust dưới load.
+
+Acceptance criteria (v6):
+Given: a memory row whose `confidence` is being updated,
+When: the value is persisted,
+Then: the database CHECK constraint enforces `confidence` in the range `[0.1, 1.0]` and a new Alembic migration applies that constraint without data loss.
+
+Given: two re-validation requests for the same `memory_id` arrive at the same time,
+When: both attempt to update the memory,
+Then: the code uses `SELECT FOR UPDATE` (or an equivalent atomic path) so one wins and the other waits, and no duplicate `MemoryVersion` rows are created.
+
+Given: a capability re-execution produces an output larger than the configured `REVALIDATION_OUTPUT_MAX_BYTES` (default 100KB),
+When: the re-validator compares it with the stored content,
+Then: it truncates both sides to the same byte limit before comparison and logs a `revalidation_truncated` warning.
+
+Given: `tests/unit/memory/test_memory_revalidation.py` exercises a failure path,
+When: the test runs,
+Then: it asserts the mock capability executor was called at least once and the memory `confidence` is decreased, but no unhandled exception is raised.
+
+_Source: code review defer items từ 9-6b. Priority: P2. Effort: 2-3 days. Trigger: khi có automated revalidation._
+'''
+verify = "the database CHECK constraint enforces `confidence` in the range `[0.1, 1.0]` and a new Alembic migration applies that constraint without data loss"
+covers = ["R150", "R68", "R69", "R70", "R71", "R88"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "9-6-followup-re-validation-hardening"
+
+[[entry]]
+id = "6c"
+type = "story"
+title = "Memory Provenance End-to-End Revalidation Gate"
+description = '''
+An E2E gate proving every scraper-derived memory carries a self-contained recipe and can be re-validated after its source `Run` is gone,, để `AD-11.
+
+Acceptance criteria (v6):
+Given: a scraper run produces a memory,
+When: the memory is created,
+Then: `source_type = SCRAPER_RUN`, `source_run_id`, `source_capability`, and `source_input` are populated from the `Run`.
+
+Given: a memory created from a run 31 days ago whose `Run` row has been cleaned up,
+When: `POST /workspaces/{id}/memories/{memory_id}/revalidate` is called,
+Then: the capability re-executes using only `source_capability` + `source_input`; the call succeeds and updates `confidence` or creates a `MemoryVersion`.
+
+Given: a memory with `source_type` other than `SCRAPER_RUN` and no recipe,
+When: revalidate is called,
+Then: it returns `not_revalidatable` with 422, not 500.
+
+Given: a re-validate call completes,
+When: metering is checked,
+Then: it is charged as a normal capability call via `charge_capability` (`AD-8`).
+Given: `Run` source bị thiếu và `source_capability`/`source_input` rỗng hoặc invalid, When: `POST /workspaces/{id}/memories/{memory_id}/revalidate` được gọi, Then: nó trả `not_revalidatable` với 422, không 500.
+
+_Governed by `AD-11.1`, `FR-39`, `AD-8`._
+'''
+verify = "`source_type = SCRAPER_RUN`, `source_run_id`, `source_capability`, and `source_input` are populated from the `Run`"
+covers = ["R71"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "9-6c-memory-provenance-end-to-end-revalidation-gate"
+

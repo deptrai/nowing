@@ -1,0 +1,54 @@
+# Epic 35 — High-Scale Ingestion, Stream Resilience & Algorithmic Deduplication
+
+[[entry]]
+id = 1
+type = "story"
+title = "Redis Consumer Group Pending Message Auto-Claim (XAUTOCLAIM) & DLQ Replay"
+description = '''
+Consumer groups on `stream:social:raw_posts` to automatically reclaim pending messages from dead worker processes,, để worker crashes during high-volume ingress do not leave messages stuck in PEL.
+
+Acceptance criteria (v6):
+- Given: messages stuck in PEL longer than `min_idle_time`, When: the stream worker runs, Then: `XAUTOCLAIM` reassigns them to active workers before reading new messages.
+'''
+verify = "`XAUTOCLAIM` reassigns them to active workers before reading new messages"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "35-1-redis-consumer-group-pending-message-auto-claim-xa"
+
+[[entry]]
+id = 2
+type = "story"
+title = "O(n log n) Spatial/Windowed Deduplication for Mass Entity Datasets"
+description = '''
+Cross-source deduplication of job and real estate postings to use windowed title/location sorting,, để company groupings with thousands of items do not suffer O(n²) performance degradation.
+
+Acceptance criteria (v6):
+- Given: a cluster of 5,000+ postings for a single enterprise, When: deduplication runs, Then: pairwise comparisons are bounded to sliding date/title windows in O(n log n) time.
+'''
+verify = "pairwise comparisons are bounded to sliding date/title windows in O(n log n) time"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "35-2-o-n-log-n-spatial-windowed-deduplication-for-mass"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Per-Platform Scraper Failure Metrics & SSE Streaming Idle Heartbeat Guards"
+description = '''
+Per-scraper ingest failure counters and SSE stream idle heartbeat guards,, để scraper failures are surfaced immediately on Prometheus and idle client connections do not hang.
+
+Acceptance criteria (v6):
+- Given: an ingest failure from any platform scraper, When: error occurs, Then: `record_scraper_ingest_failure(platform, reason)` increments.
+- And: long-running SSE connections emit keep-alive comments every 15 seconds.
+'''
+verify = "`record_scraper_ingest_failure(platform, reason)` increments"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "35-3-per-platform-scraper-failure-metrics-sse-streaming"
+

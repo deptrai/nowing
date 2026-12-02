@@ -26,6 +26,7 @@ from app.schemas.usage import (
     UsageTransactionItem,
     UsageTransactionsResponse,
 )
+from app.tenant_context import set_request_tenant_context
 
 Granularity = Literal["day", "week", "month"]
 
@@ -113,6 +114,7 @@ class UsageService:
         start_date: datetime | None,
         end_date: datetime | None,
     ) -> UsageSummaryResponse:
+        await set_request_tenant_context(self.session, workspace_id=workspace_id)
         start_date, end_date = self._normalize_range(start_date, end_date)
 
         totals = await self._workspace_totals(workspace_id, start_date, end_date)
@@ -300,6 +302,7 @@ class UsageService:
         start_date: datetime | None,
         end_date: datetime | None,
     ) -> UsageTimeSeriesResponse:
+        await set_request_tenant_context(self.session, workspace_id=workspace_id)
         start_date, end_date = self._normalize_range(start_date, end_date)
 
         # Build the period expression per granularity. All expressions are
@@ -351,6 +354,7 @@ class UsageService:
         end_date: datetime | None,
     ) -> list[ServiceBreakdownItem]:
         """Aggregate usage across TokenUsage (LLM) and BillingEvent (business events) into 5 service buckets."""
+        await set_request_tenant_context(self.session, workspace_id=workspace_id)
         start_date, end_date = self._normalize_range(start_date, end_date)
 
         token_stmt = (
@@ -426,6 +430,7 @@ class UsageService:
         Uses a UNION ALL query with DB-level sorting and pagination so
         transaction history is not loaded entirely into memory.
         """
+        await set_request_tenant_context(self.session, user_id=str(self.user.id))
         unified = text(
             """
             SELECT
@@ -540,6 +545,7 @@ class UsageService:
         best-effort from the existing ``usage_type`` / ``total_tokens`` columns;
         ``recall_tokens`` are not yet tracked and report ``0``.
         """
+        await set_request_tenant_context(self.session, workspace_id=workspace_id)
         start_date, end_date = self._normalize_range(start_date, end_date)
 
         result = await self.session.execute(

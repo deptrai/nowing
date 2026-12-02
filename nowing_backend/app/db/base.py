@@ -70,6 +70,13 @@ engine = create_async_engine(
 )
 async_session_maker = async_sessionmaker(engine, expire_on_commit=False)
 
+if config.DB_RLS_ENFORCE:
+    # Opt-in: impersonate the NOBYPASSRLS role + seed tenant GUCs inside
+    # every ORM transaction (see app.db.tenant_scope).
+    from app.db.tenant_scope import register_rls_scope_hook
+
+    register_rls_scope_hook()
+
 
 @asynccontextmanager
 async def shielded_async_session():
@@ -192,6 +199,14 @@ async def create_db_and_tables():
             Exception
         ) as exc:  # zero publication setup failure; log warning and proceed
             logger.warning("[startup] ensure_publication encountered error: %s", exc)
+        from app.db.rls import ensure_rls
+
+        try:
+            await conn.run_sync(ensure_rls)
+        except (
+            Exception
+        ) as exc:  # RLS ensure failure; log warning and proceed (migrations own it)
+            logger.warning("[startup] ensure_rls encountered error: %s", exc)
     await setup_indexes()
 
 

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import redis
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -541,6 +541,17 @@ async def resolve_or_get_pinned_llm_config_id(
     friendly ``MODEL_DOES_NOT_SUPPORT_IMAGE_INPUT`` error instead of
     silently routing the image to a text-only deployment.
     """
+    # new_chat_threads is client-isolated; only workspace_id/user_id are
+    # seeded here so any client_id the caller already set (e.g. the
+    # streaming orchestrator) is preserved for the rest of the transaction.
+    await session.execute(
+        text("SELECT set_config('app.workspace_id', :wid, true)"),
+        {"wid": str(workspace_id)},
+    )
+    await session.execute(
+        text("SELECT set_config('app.current_user_id', :uid, true)"),
+        {"uid": "" if user_id is None else str(user_id)},
+    )
     thread = (
         (
             await session.execute(

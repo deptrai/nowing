@@ -12,7 +12,7 @@ Usage:
     python nowing-sse-contract-snippet.py
 
     # 2. Run against a real ChainLens endpoint:
-    export CHAINLENS_API_URL="https://research-api.chainlens.net"
+    export CHAINLENS_API_URL="https://api.chainlens.net"
     export CHAINLENS_API_KEY="your-key"
     python nowing-sse-contract-snippet.py --live "compare postgres vs mongodb"
 
@@ -177,7 +177,7 @@ def demo(wire: str, label: str) -> None:
 def live_query(query: str) -> None:
     import requests
 
-    api_url = os.environ.get("CHAINLENS_API_URL", "https://research-api.chainlens.net")
+    api_url = os.environ.get("CHAINLENS_API_URL", "https://api.chainlens.net")
     api_key = os.environ.get("CHAINLENS_API_KEY", "")
 
     headers: dict[str, str] = {"Content-Type": "application/json"}

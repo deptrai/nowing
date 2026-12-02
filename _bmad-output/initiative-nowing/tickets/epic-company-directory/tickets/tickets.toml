@@ -1,0 +1,85 @@
+# Epic 16 — Company Directory
+
+[[entry]]
+id = 1
+type = "story"
+title = "masothue.com Company Data"
+description = '''
+Access to 2M+ Vietnamese company profiles with tax codes and registration data,, để i can verify business partners and research market players via the Nowing chat agent.
+
+Acceptance criteria (v6):
+- Given: masothue.com scraper is built, When: a user searches by company name or tax code, Then: company profile is returned with: name, tax code, address, legal representative, status.
+- Given: company data is fetched, When: normalized to `Chunk[]`, Then: `metadata.source: 'nowing_scraper'`, `sourceId` (stable: normalized `tax_code` or normalized `name + address`), `domain: 'masothue.com'`, `fetchedAt`, and `contentType: 'company'` are set.
+- Given: PII such as personal phone numbers or emails appears in the raw profile, When: chunks are built, Then: AD-25 redaction is applied before any data is sent to `chainlens-research`.
+- Given: a `Chunk[]` batch, When: `NowingIngestService.ingest()` is called, Then: it calls `POST /v1/ingest/scraper` and returns `ingestJobId`.
+- Given: the user searches by tax code, When: the agent queries `chainlens-research`, Then: the indexed company profile is returned with citations.
+- Given: masothue.com HTML structure thay đổi hoặc search trả về zero results cho một tax code, When: scraper chạy, Then: nó trả `degraded=true` với `not_found` và không sinh company data giả.
+**Validation:**
+- Integration test: `test_masothue_scrape.py` — company data extracted correctly
+- Unit test: `test_company_to_chunks.py` — chunk metadata and stable `sourceId`
+- PII redaction test: `test_company_pii_redaction.py` — phone/email/names masked before ingest
+- Integration test: `test_company_ingest_chainlens.py` — `POST /v1/ingest/scraper` called
+
+_AD-34 · AD-35 · AD-25 · Method: HTML scrape (simple, low anti-bot)_
+'''
+verify = "company profile is returned with: name, tax code, address, legal representative, status"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "16-1-masothue-com-company-data"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Official Business Registry"
+description = '''
+Official company registration data, authentic charter capital, founding shareholders, and PDF change declarations from `dangkykinhdoanh, để i can verify authentic legal data rather than unverified third-party estimates.
+
+Acceptance criteria (v6):
+- Given: a Tax Code (MST), When: `NationalBusinessRegistryScraper.lookup_enterprise(tax_code)` runs, Then: it queries `dangkykinhdoanh.gov.vn` and downloads official public declaration PDFs.
+- Given: the declaration PDF, When: parsed by Nowing PDF Parser, Then: text is normalized via `unicodedata.normalize('NFC')` and converted from legacy TCVN3/VNI font encodings to UTF-8 (with OCR fallback for scanned image PDFs), and charter capital, founding shareholders, and legal representative history are saved into `official_enterprise_registrations`.
+- Given: official data is fetched, When: normalized to `Chunk[]`, Then: it uses the same canonical `sourceId` as the masothue record with `metadata.conflict_flags` (e.g. `charter_capital_mismatch`) set for `chainlens-research`.
+- Given: government portal returns 403 or tax code is not found, When: scraper runs, Then: it returns `degraded=true` with `not_found` and preserves existing data.
+
+**Validation & Testing:**
+- Unit test: `test_dangkykinhdoanh_pdf.py` — Vietnamese font & Unicode NFC decoding.
+- Integration test: `test_business_gov_vn.py` — official data accessible and stored in `official_enterprise_registrations`.
+
+_AD-GIS-3 · AD-GIS-5 · AD-34 · AD-35 · AD-SOC-1 · AD-SOC-9 · Governed by `architecture-bds-planning-and-dkkd-2026-08-15` & `architecture-medirus-social-integration-2026-08-15`_
+
+> **Medirus Delegation Note (AD-SOC-1 & AD-SOC-9):** Do NOT build raw headless browser crawlers or captcha solvers inside Nowing. Raw portal scraping of `dangkykinhdoanh.gov.vn` (government captcha, session warmup, PDF download) is delegated to Medirus (`x_dangkykinhdoanh` MCP tool). Nowing focuses purely on `DkkdLeadAdapter` ingestion, PDF/Unicode normalization, extraction of charter capital/shareholders into `official_enterprise_registrations`, and Confidence Gate verification (Story 21.21).
+'''
+verify = "it queries `dangkykinhdoanh.gov.vn` and downloads official public declaration PDFs"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "16-2-official-business-registry"
+
+[[entry]]
+id = 5
+type = "story"
+title = "National Public Procurement & Tender Intelligence"
+description = '''
+To ingest public bidding notices (TBMT), award results (KQLCNT), and parse attached tender dossiers (E-HSMT PDF/ZIP) from `muasamcong, để i never miss lucrative government procurement projects and can semantically search tender requirements with AI.
+
+Acceptance criteria (v6):
+- Given: search filters (field, date range, price), When: `MuasamcongScraper.search_tenders()` runs, Then: it queries the e-GP v2.0 REST API with residential VN proxy, throttled by token-bucket rate limit $\le 15$ req/min/IP, and parses structured JSON bidding notices into `procurement_tenders` with composite unique constraint `(bid_code, bid_turn_no)`.
+- Given: a bidding notice with attached HSMT files (PDF/ZIP/RAR), When: `download_hsmt_documents_task` runs, Then: files are streamed into S3 bucket `s3://nowing-procurement-docs/{bid_code}/` in 128KB chunks via `aioboto3` (memory safe, never buffering full file into RAM), ZIP files are safely unarchived decoding CP437/CP1258 filenames, and parsed text is chunked into `procurement_tender_chunks` with `embedding vector(1536)` and HNSW index.
+- Given: an active `AlertRule` matching enterprise field and price threshold, When: a matching tender is published, Then: `AlertEngine` fires an instant alert notification.
+- Given: an AI Agent session, When: calling `procurement_search_tenders()` or `procurement_summarize_hsmt(bid_code)`, Then: the agent extracts key requirements, contractor financial prerequisite (3-year average revenue, similar contracts, bid guarantee), and submission deadlines directly from vector chunks.
+
+**Validation & Testing:**
+- Unit test: `test_muasamcong_client.py` (Rate-limiter throttling, JSON parsing).
+- Integration test: `test_muasamcong_s3_stream.py` (S3 128KB streaming memory safety, MD5 hash verification).
+
+_AD-PROC-1 · AD-PROC-2 · AD-PROC-3 · AD-PROC-4 · AD-PROC-5 · AD-PROC-6 · AD-PROC-7 · Governed by `architecture-muasamcong-procurement-2026-08-15`_
+'''
+verify = "it queries the e-GP v2.0 REST API with residential VN proxy, throttled by token-bucket rate limit $\\le 15$ req/min/IP, and parses structured JSON bidding notices into `procurement_tenders` with composite unique constraint `(bid_code, bid_turn_no)`"
+covers = ["R9", "R15", "R16", "R17", "R18"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "16-5-national-public-procurement-tender-intelligence"
+

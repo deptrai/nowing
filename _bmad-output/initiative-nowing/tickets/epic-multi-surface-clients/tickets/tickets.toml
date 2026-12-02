@@ -1,0 +1,75 @@
+# Epic 7 — Multi-surface Clients
+
+[[entry]]
+id = 4
+type = "story"
+title = "Dedicated Connectors Layout"
+description = '''
+A dedicated page (not a modal) for managing connectors,, để i can search, group, view health, and connect new data sources in a focused UI.
+
+Acceptance criteria (v6):
+Given: I open workspace settings, When: I click "Connectors", Then: I navigate to a dedicated route with a sidebar panel and a searchable grid/list of connectors.
+Given: the connectors page, When: I view a connector, Then: I see its type, health, indexing state, and grouped rows by category.
+And: the layout supports live connectors without a saved config; And: the MCP icon masks `currentColor`.
+Given: connectors backend trả về 5xx hoặc connector health endpoint timeout, When: connectors page load, Then: UI hiển thị `degraded` state với cached data và nút retry thay vì màn hình trắng.
+
+**Kỹ thuật:** add `/connectors` route, build `useConnectorRows` hook, group connectors by type, add mobile drawer for adding connectors.
+_FR-25 · FR-7/8 · upstream PR #1624._
+'''
+verify = "I navigate to a dedicated route with a sidebar panel and a searchable grid/list of connectors"
+covers = ["R7", "R8"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "7-4-dedicated-connectors-layout"
+
+[[entry]]
+id = 7
+type = "story"
+title = "MCP Server Tool Expansion"
+description = '''
+To drive Nowing's full backend surface — memory, team memory, image generation, BĐS platforms, automations, reports — through Nowing's own MCP server,, để agents can operate the research workspace end-to-end without the web UI.
+
+Acceptance criteria (v6):
+Given: the MCP server has registered `features/memory`, When: an agent calls `nowing_memory_list` / `nowing_memory_revalidate`, Then: it lists workspace memories newest-first and revalidates a memory against its source, preserving previous versions.
+Given: workspace team memory exists, When: an agent calls `nowing_workspace_memory_get` / `nowing_workspace_memory_update`, Then: it reads/writes `GET/PUT /workspaces/{id}/memory`.
+Given: an agent wants an image, When: it calls `nowing_image_generate(prompt)`, Then: it triggers `POST /image-generations`.
+Given: the scrapers module, When: an agent calls `nowing_chotot_bds_scrape` / `nowing_muaban_bds_scrape`, Then: it returns typed BĐS listings via the shared `run_scraper` capability.
+Given: workspace automations, When: an agent calls `nowing_automation_list`, Then: it lists automations from `GET /automations`.
+Given: workspace reports, When: an agent calls `nowing_report_list` / `nowing_report_export`, Then: it lists reports and exports in 7 formats (text decoded, binary base64 + decode hint).
+Given: `app/mcp_tools.py` and `selfcheck.py`, When: 11 tools are added, Then: the catalog adds `TEAM_MEMORY`/`IMAGE_GENERATION`/`AUTOMATION`/`REPORT` groups and selfcheck reports 42 tools.
+And: (pending Slice 4–5) `nowing_chat` (SSE buffered) and `nowing_automation_run`.
+Given: agent gọi tool mà capability backing bị disabled hoặc MCP server trả về invalid response, When: `nowing_memory_list`/`nowing_image_generate`/etc. thực thi, Then: nó trả `capability_unavailable`/`invalid_response` error và không crash agent.
+
+**Kỹ thuật (backfill):** Slice 0–3 đã implement + verified (selfcheck 42 tools, MCP suite 83 passed, ruff clean); Slice 4–5 còn pending chờ `bmad-dev-story`. Khác biệt với FR-8 (External MCP Connectors — Nowing tiêu thụ MCP third-party): story này là MCP server của Nowing (FR-29).
+_FR-29 · FR-21/23 · FR-18/19/20 · FR-32/33/34 · AD-7 · story file `7-7-mcp-server-tool-expansion.md`._
+'''
+verify = "it lists workspace memories newest-first and revalidates a memory against its source, preserving previous versions"
+covers = ["R8", "R40", "R41", "R42", "R51", "R53", "R54", "R55", "R56", "R62"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "7-7-mcp-server-tool-expansion"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Vietnamese i18n & Smart Geo-Locale Auto-Detection"
+description = '''
+Nowing to support Vietnamese language and automatically detect my location on my first visit to present the appropriate language,, để i can immediately experience the application in my native language without manual switching, while retaining my language preferences if I choose to change them.
+
+Acceptance criteria (v6):
+1. Given: a user accesses Nowing with no prior `nowing-locale` in `localStorage`, When: their browser language is Vietnamese (`vi`, `vi-VN`) OR their timezone is within Vietnam (`Asia/Ho_Chi_Minh`, `Asia/Saigon`, `Asia/Hanoi`), Then: the application automatically selects `vi` and renders all messages in Vietnamese.
+2. Given: a first-time user from a non-Vietnamese locale with no prior preference, When: their browser language matches a supported locale (`es`, `pt`, `hi`, `zh`, `ko`), Then: the application auto-selects that locale; otherwise it defaults to `en`.
+3. Given: a user changes language via `LanguageSwitcher` or `SidebarUserProfile` (or has existing `nowing-locale` in `localStorage`), When: the user revisits or refreshes the page, Then: the application strictly retains the stored language preference without overriding it.
+4. Given: the language switcher UI in header and sidebar, When: viewed, Then: `🇻🇳 Tiếng Việt` is present, selectable, and dynamically switches all UI components with 0 errors.
+
+**Kỹ thuật:** Add `nowing_web/messages/vi.json`, update `routing.ts`, `LocaleContext.tsx`, `LanguageSwitcher.tsx`, `SidebarUserProfile.tsx`.
+'''
+verify = "the application automatically selects `vi` and renders all messages in Vietnamese"
+covers = ["R58", "R59", "R60", "R61", "R62"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "7-8-vietnamese-i18n-smart-geo-locale-auto-detection"
+

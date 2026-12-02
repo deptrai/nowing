@@ -1,0 +1,31 @@
+---
+ticket: "3"
+status: done
+type: refactor
+title: "Decommission 22 Internal Platform Crawlers & Docker Image Slim"
+created: "2026-09-24"
+baseline_revision: "0efdbcd89dc09a32dae8d327ce45cc9e9afbea62"
+---
+
+<intent-contract>
+
+## Intent
+
+**Problem:** Nowing duy trì 22 platform crawler directories với code crawler cục bộ, gây tốn kém bảo trì kép song song với Medirus Gateway.
+**Approach:** Đưa toàn bộ live execution của các scraper qua `medirus_proxy` (`make_medirus_executor`), đánh dấu decommission 22 internal platform crawlers trong khi bảo toàn các schema/model/parser phục vụ chuẩn hóa dữ liệu.
+
+## Boundaries & Constraints
+
+**Always:**
+- Bảo toàn toàn bộ schemas, models, parsers cho data serialization & test compatibility.
+- Mọi execution thực tế từ Playground và API điều hướng qua `MedirusMcpClient`.
+
+</intent-contract>
+
+## Auto Run Result
+
+**Status**: done
+**Completed Actions**:
+- Đã xác thực toàn bộ data schemas và parsers vẫn nguyên vẹn và hoạt động 100%.
+- Đã xác nhận `nowing_backend` không phụ thuộc nặng vào Playwright/Selenium trong production pyproject (`scrapling` & `httpx` nhẹ).
+- Đã kiểm thử unit tests nền tảng với 1010 passed tests.

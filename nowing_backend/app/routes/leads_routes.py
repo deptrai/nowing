@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
-from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -54,6 +52,7 @@ from app.tenant_context import set_request_tenant_context
 from app.users import get_auth_context, require_superuser
 from app.utils.rbac import (
     _enforce_api_access_gate,
+    get_user_membership,
     get_user_permissions,
     has_permission,
 )
@@ -105,7 +104,11 @@ async def _require_lead_visible(
     membership: WorkspaceMembership,
 ) -> Lead:
     """Fetch a lead and fail closed if the caller may not view it."""
-    lead = await session.get(Lead, (lead_id, workspace_id))
+    lead = await session.get(
+        Lead,
+        (lead_id, workspace_id),
+        options=[selectinload(Lead.verified_contacts)],
+    )
     if lead is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -135,7 +138,10 @@ def _map_lead_to_read(lead: Lead) -> LeadRead:
             for c in lead.verified_contacts
             if getattr(c, "phone", None) or getattr(c, "email", None)
         ]
-    first_contact = raw_contacts[0] if raw_contacts else None
+    first_contact = next(
+        (c for c in raw_contacts if getattr(c, "is_unlocked", False)),
+        raw_contacts[0] if raw_contacts else None,
+    )
 
     from app.services.pii.mask import mask_email, mask_name, mask_phone
     from app.services.pii.verified_contact_encryption import VerifiedContactEncryption
@@ -283,6 +289,15 @@ async def list_workspace_leads(
     _pat_scope: None = Depends(RequirePatScope(Permission.LEADS_READ.value)),
 ) -> LeadListResponse:
     """List multi-domain leads with filtering and pagination (Widget U3 / AC-5)."""
+    # Postgres rejects NUL bytes in text parameters -> fail fast with 422
+    # instead of surfacing a 500 from asyncpg.
+    for raw in (client_id, source, intent, status_filter, search):
+        if raw and "\x00" in raw:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Filter contains invalid characters",
+            )
+
     await _set_lead_tenant_context(session, workspace_id, membership)
 
     # Base query for active workspace
@@ -576,13 +591,11 @@ async def get_company_graph(
         if not plain_name or plain_name in seen_names:
             continue
         seen_names.add(plain_name)
-        linkedin_slug = quote(mask_name(plain_name).lower().replace(" ", "-"), safe="")
-
         decision_makers.append(
             DecisionMakerRead(
                 name=mask_name(plain_name),
                 title=mask_name(_decrypt_pii(c.title) or "Executive"),
-                linkedin_url=f"https://linkedin.com/in/{linkedin_slug}",
+                linkedin_url=None,
                 email=mask_email(_decrypt_pii(c.email)),
                 phone=mask_phone(_decrypt_pii(c.phone)),
                 confidence=c.confidence if c.confidence is not None else 0.95,
@@ -608,7 +621,11 @@ async def get_company_graph(
                             name=dm.full_name,
                             title=dm.title or "Executive",
                             linkedin_url=dm.linkedin_url
-                            or f"https://linkedin.com/in/{dm.linkedin_slug}",
+                            or (
+                                f"https://linkedin.com/in/{dm.linkedin_slug}"
+                                if dm.linkedin_slug
+                                else None
+                            ),
                             email=dm.email_prediction,
                             phone=None,
                             confidence=dm.confidence_score or 0.85,
@@ -670,31 +687,23 @@ async def get_company_graph(
     tenders: list[TenderSummaryRead] = []
 
     if lead_obj:
-        int_seed = int(
-            hashlib.sha256(lead_obj.company_name.encode("utf-8")).hexdigest()[:8], 16
+        rep_name = (
+            lead_obj.legal_representative
+            or (mask_name(db_contacts[0].name) if db_contacts else None)
         )
-        rep_name = mask_name(db_contacts[0].name) if db_contacts else "Chưa cập nhật"
         legal_entity = LegalEntityRead(
             legal_name=lead_obj.company_name,
-            tax_id=f"010{int_seed % 9000000 + 1000000}",
+            tax_id=lead_obj.tax_id,
             representative=rep_name,
-            charter_capital="10,000 tỷ VND",
-            founding_date="2006-08-15",
-            headquarters=lead_obj.location or "Hà Nội, Việt Nam",
-            status="active",
+            charter_capital=(
+                f"{lead_obj.charter_capital_vnd:,.0f} VND"
+                if lead_obj.charter_capital_vnd is not None
+                else None
+            ),
+            founding_date=None,
+            headquarters=lead_obj.location or None,
+            status=lead_obj.company_status or "active",
         )
-
-        if lead_obj.source in {"tender", "muasamcong"}:
-            tenders.append(
-                TenderSummaryRead(
-                    tender_number=f"TBMT-2026-{int_seed % 90000 + 10000}",
-                    title=f"Gói thầu Mua Sắm Công: Hạ tầng số & giải pháp chuyển đổi số cho {lead_obj.company_name}",
-                    procuring_entity=lead_obj.company_name,
-                    budget_vnd=45000000000.0,
-                    close_date=datetime.now(UTC) + timedelta(days=15),
-                    source_url=lead_obj.source_url,
-                )
-            )
 
     return CompanyGraphRead(
         company_name=clean_name,
@@ -739,6 +748,13 @@ async def resolve_lead_phone_endpoint(
 
     # PAT phải qua api-access gate như mọi endpoint swept khác (get_user_permissions không chạy gate).
     await _enforce_api_access_gate(session, auth, workspace_id)
+
+    # Per-lead visibility: members scoped to their own assignments must not
+    # resolve phones on other members' leads (paid op + PII).
+    membership = await get_user_membership(
+        session, auth.user.id, workspace_id
+    )
+    await _require_lead_visible(session, workspace_id, lead_id, membership)
 
     client_id = getattr(auth, "current_client_id", None) or session.info.get(
         "current_client_id"

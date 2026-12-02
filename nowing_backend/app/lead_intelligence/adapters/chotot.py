@@ -16,6 +16,7 @@ from app.lead_intelligence.adapters._query_parser import (
 from app.lead_intelligence.adapters.base import (
     ContactCandidate,
     LeadSourceAdapter,
+    coerce_medirus_unified,
     LeadSourceCategory,
     NormalizedLead,
     RawLeadRecord,
@@ -132,6 +133,7 @@ class ChototLeadAdapter(LeadSourceAdapter):
                             item.get("listing_id")
                             or item.get("list_id")
                             or item.get("ad_id")
+                            or item.get("externalId")
                             or item.get("detail_url")
                             or f"ct_{idx}"
                         ),
@@ -150,7 +152,7 @@ class ChototLeadAdapter(LeadSourceAdapter):
 
     def normalize_lead(self, raw_record: RawLeadRecord) -> NormalizedLead:
         """Standardize Chợ Tốt item to NormalizedLead."""
-        data = raw_record.data
+        data = coerce_medirus_unified(raw_record.data)
         candidates = self.extract_contact_candidates(raw_record)
         primary_phone = candidates[0].value if candidates else None
 
@@ -174,6 +176,7 @@ class ChototLeadAdapter(LeadSourceAdapter):
             address=data.get("location")
             or data.get("address")
             or data.get("region_name"),
+            source_url=data.get("source_url"),
             confidence_score=80.0 if primary_phone else 60.0,
             sources=[self.source_name],
             contact_candidates=candidates,
@@ -184,7 +187,7 @@ class ChototLeadAdapter(LeadSourceAdapter):
         self, raw_record: RawLeadRecord
     ) -> list[ContactCandidate]:
         """Extract phone contact candidates from Chợ Tốt record."""
-        data = raw_record.data
+        data = coerce_medirus_unified(raw_record.data)
         candidates: list[ContactCandidate] = []
         seen_phones: set[str] = set()
 

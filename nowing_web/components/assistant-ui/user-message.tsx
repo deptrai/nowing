@@ -85,7 +85,7 @@ const UserTextPart: FC = () => {
 	const handleOpenDoc = useCallback(
 		(docId: number, title: string) => {
 			if (!resolvedWorkspaceId) {
-				toast.error("Cannot open document outside a workspace.");
+				toast.error(t("asst_open_doc_outside_workspace"));
 				return;
 			}
 			openEditorPanel({
@@ -101,7 +101,7 @@ const UserTextPart: FC = () => {
 	const handleOpenThread = useCallback(
 		(threadId: number) => {
 			if (!resolvedWorkspaceId) {
-				toast.error("Cannot open chat outside a workspace.");
+				toast.error(t("asst_open_chat_outside_workspace"));
 				return;
 			}
 			router.push(`/dashboard/${resolvedWorkspaceId}/new-chat/${threadId}`);

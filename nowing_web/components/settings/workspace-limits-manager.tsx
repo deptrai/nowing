@@ -134,7 +134,7 @@ export function WorkspaceLimitsManager({ workspaceId }: WorkspaceLimitsManagerPr
 		enabled: Number.isFinite(numericId) && numericId > 0,
 	});
 
-	const effectiveLimits = subscriptionData?.effective_limits;
+	const effectiveLimits = subscriptionData?.limits;
 	const currentPlanDef = subscriptionData?.plan_definition;
 	const availablePlans = subscriptionData?.available_plans ?? [];
 	const pendingChange = subscriptionData?.pending_change;

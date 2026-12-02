@@ -15,6 +15,7 @@ from app.auth.context import AuthContext
 from app.db import (
     CampaignLead,
     CampaignRun,
+    CampaignRunStatus,
     CampaignSource,
     CampaignStatus,
     CampaignTrigger,
@@ -275,7 +276,11 @@ async def execute_campaign(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Cấu hình chiến dịch không hợp lệ: {exc}",
         ) from exc
-    orchestrator = LeadGenOrchestrator()
+
+    from app.redis_client import get_redis_client
+
+    redis_client = await get_redis_client()
+    orchestrator = LeadGenOrchestrator(redis=redis_client)
 
     if persist:
         # Epic 44.1: get-or-create campaign (implicit, source='execute') +
@@ -334,6 +339,7 @@ async def execute_campaign(
             workspace_id=workspace_id,
             campaign_spec=spec,
             limit=spec.max_total_leads,
+            db_session=session,
         )
 
     return result
@@ -604,6 +610,10 @@ async def create_campaign_route(
             campaign, runs_count=0
         )
     await session.commit()
+    # Reload — ``updated_at`` (server_onupdate) bị expire sau UPDATE khi
+    # launch_schedule set scalars; sync access trong _build_campaign_response
+    # sẽ MissingGreenlet nếu không refresh (precedent PATCH/launch cùng file).
+    await session.refresh(campaign)
     return await campaign_service.campaign_to_response(session, campaign)
 
 
@@ -773,7 +783,7 @@ async def launch_campaign_route(
     await set_request_tenant_context(session, workspace_id=workspace_id)
     campaign = await _get_campaign_or_404(session, workspace_id, campaign_id)
 
-    if campaign.status in (CampaignStatus.PAUSED.value, CampaignStatus.ARCHIVED.value):
+    if campaign.status == CampaignStatus.ARCHIVED.value:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -852,6 +862,27 @@ async def pause_campaign_route(
                 f"Chỉ có thể tạm dừng chiến dịch đang chạy/lên lịch "
                 f"(hiện tại: '{campaign.status}')."
             ),
+        )
+    # Pause phải ĐÓNG run 'running' còn treo — nếu không, run mồ côi sẽ chặn
+    # launch/resume (409 "already has a running run") cho tới khi reaper chạy.
+    running_runs = (
+        (
+            await session.execute(
+                select(CampaignRun.id).where(
+                    CampaignRun.campaign_id == campaign.id,
+                    CampaignRun.status == CampaignRunStatus.RUNNING.value,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for run_id in running_runs:
+        await campaign_service.finalize_campaign_run(
+            session,
+            run_id=run_id,
+            status=CampaignRunStatus.FAILED.value,
+            error="cancelled_by_user_pause",
         )
     campaign.status = CampaignStatus.PAUSED.value
     await session.commit()

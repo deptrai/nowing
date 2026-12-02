@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -311,11 +312,16 @@ class TestSmokeTestExecute:
         )
 
         orchestrator = LeadGenOrchestrator(registry=registry)
-        result = await orchestrator.execute_multi_source_lead_gen(
-            workspace_id=1,
-            campaign_spec=spec,
-            limit=5,
-        )
+        with patch.object(
+            orchestrator,
+            "_resolve_workspace_owner_id",
+            new=AsyncMock(return_value=uuid4()),
+        ):
+            result = await orchestrator.execute_multi_source_lead_gen(
+                workspace_id=1,
+                campaign_spec=spec,
+                limit=5,
+            )
 
         assert result.total_discovered <= 5
         assert result.location_match_metadata is not None
@@ -330,11 +336,16 @@ class TestSmokeTestExecute:
         )
 
         orchestrator = LeadGenOrchestrator(registry=registry)
-        result = await orchestrator.execute_multi_source_lead_gen(
-            workspace_id=1,
-            campaign_spec=spec,
-            limit=5,
-        )
+        with patch.object(
+            orchestrator,
+            "_resolve_workspace_owner_id",
+            new=AsyncMock(return_value=uuid4()),
+        ):
+            result = await orchestrator.execute_multi_source_lead_gen(
+                workspace_id=1,
+                campaign_spec=spec,
+                limit=5,
+            )
 
         domains = {lead.canonical_domain for lead in result.leads}
         assert "caugay.example" not in domains

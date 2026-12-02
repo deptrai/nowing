@@ -1,0 +1,151 @@
+# Epic 2 — Connectors
+
+[[entry]]
+id = 5
+type = "story"
+title = "Per-Workspace MCP Tool Enable/Disable Toggle"
+description = '''
+To enable/disable từng MCP tool theo workspace,, để tôi kiểm soát agent được dùng tool nào (vd tắt `nowing_reddit_scrape`).
+
+Acceptance criteria (v6):
+Given: owner mở workspace MCP settings, When: tắt một tool, Then: `tools/list` của MCP server lọc bỏ tool đó cho workspace này (server-side), workspace khác không đổi.
+And: selfcheck `EXPECTED_TOOLS` (AR-8) phải toggle-aware — không fail khi tool bị ẩn hợp lệ.
+_OQ-4 · AD-DEFER-3._
+'''
+verify = "`tools/list` của MCP server lọc bỏ tool đó cho workspace này (server-side), workspace khác không đổi"
+covers = ["R148"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-5-per-workspace-mcp-tool-enable-disable-toggle"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Indeed Jobs Scraper"
+description = '''
+To scrape job listings and job details from Indeed,, để i can track hiring trends, competitor headcount, and job market signals in my workspace.
+
+Acceptance criteria (v6):
+Given: a search query (title, location, radius, sort), When: I call the Indeed scraper, Then: it returns paginated job cards with title, company, location, salary, summary, and posting date.
+Given: a job detail URL (`/viewjob`), When: I scrape it, Then: it returns full job description, requirements, benefits, and apply link.
+And: blocked/paginated pages fail gracefully with a typed `block_type`; And: billing is metered per `INDEED_JOB` unit.
+
+**Kỹ thuật:** tái dùng pattern scraper hiện có (URL resolver, warmed browser, parse, billing unit). Tạo `indeed.scrape` capability với REST + agent subagent + MCP tool.
+_FR-6 · upstream PR #1605._
+'''
+verify = "it returns paginated job cards with title, company, location, salary, summary, and posting date"
+covers = ["R6", "R7", "R8", "R35"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-6-indeed-jobs-scraper"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Walmart Product + Reviews Scraper"
+description = '''
+To scrape Walmart product listings and reviews,, để i can monitor competitor pricing, ratings, and customer feedback.
+
+Acceptance criteria (v6):
+Given: a product search or product page URL, When: I call the Walmart scraper, Then: it returns product title, price, rating, seller, availability, and review summary.
+Given: a product with reviews, When: I request reviews, Then: it returns paginated review text, rating, date, and verified status.
+And: the capability is exposed via REST, agent subagent (`walmart` specialist), and MCP tool.
+Given: the Walmart product page payload is missing `__NEXT_DATA__`, returns malformed JSON, or the requested product variant is out of stock, When: the scraper parses the response, Then: it returns `degraded=true` with `degradation_reason: parse_error` or `not_found` and does not crash.
+
+**Kỹ thuật:** parse `__NEXT_DATA__`, rotate proxies on block, add `walmart.scrape` + `walmart.reviews` verbs, register billing units.
+_FR-6 · upstream PR #1614._
+'''
+verify = "it returns product title, price, rating, seller, availability, and review summary"
+covers = ["R6", "R7", "R8", "R35"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-7-walmart-product-reviews-scraper"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Amazon EU Marketplaces"
+description = '''
+The Amazon scraper to support EU marketplaces (`amazon, để i can track prices and listings across regions.
+
+Acceptance criteria (v6):
+Given: an Amazon product URL on an EU domain, When: I scrape it, Then: it returns localized product metadata, price, currency, and availability.
+And: URL validator accepts EU TLDs; And: region/currency are exposed in output schema.
+Given: an Amazon EU product URL points to an unsupported TLD, returns a 404/403, or the page is blocked by a bot challenge, When: the scraper runs, Then: it rejects the invalid input or returns `degraded=true` with `degradation_reason` and does not retry indefinitely.
+_FR-6 · upstream PR #1628._
+'''
+verify = "it returns localized product metadata, price, currency, and availability"
+covers = ["R6", "R7", "R8", "R35"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-8-amazon-eu-marketplaces"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Scraper API Input Validation & Error Handling"
+description = '''
+Clear 422 validation errors and inline feedback when I submit invalid scrape URLs,, để i can fix my request without guessing.
+
+Acceptance criteria (v6):
+Given: an invalid or unsupported URL for any scraper, When: I submit, Then: the response returns structured field errors with the offending field and a human-readable hint.
+Given: the playground UI, When: a validation error occurs, Then: it surfaces inline and persists a toast.
+And: all scrapers (web, amazon, walmart, youtube, reddit, tiktok, google maps, indeed) reuse a shared URL validator and `HttpUrlStr` type.
+_FR-6 · upstream PR #1623._
+'''
+verify = "the response returns structured field errors with the offending field and a human-readable hint"
+covers = ["R6", "R7", "R8", "R35"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-9-scraper-api-input-validation-error-handling"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Exa MCP Search Connector"
+description = '''
+To connect the Exa AI MCP server as a first-class search connector,, để the agent can answer questions with up-to-date web search and full-page fetch without human-in-the-loop approval.
+
+Acceptance criteria (v6):
+Given: the workspace has no Exa connector, When: an owner POSTs `/search-source-connectors` with `connector_type: "EXA_MCP_CONNECTOR"` and an optional `exa_api_key`, Then: the backend persists a connector whose `config.server_config` points to `https://mcp.exa.ai/mcp` with `x-api-key` injected as a header, and `is_indexable` is forced to `false`.
+Given: the connector is saved, When: the multi-agent chat loads tools, Then: it discovers only `web_search_exa` and `web_fetch_exa` and treats them as `readonly` so no HITL prompt is shown.
+Given: a user asks a question in chat, When: the agent calls `web_search_exa`, Then: it receives clean, ready-to-use text from top web results.
+Given: a user provides a known URL, When: the agent calls `web_fetch_exa`, Then: it returns the page content as clean markdown.
+And: alembic migration `190_add_exa_mcp_connector.py` is applied to the database.
+And: the new connector type is wired into `CONNECTOR_TYPE_TO_CONNECTOR_AGENT_MAPS`, `SUBAGENT_TO_REQUIRED_CONNECTOR_MAP`, `_CONNECTOR_TYPE_TO_SEARCHABLE`, `BASE_NAME_FOR_TYPE`, and connector config validation.
+And: `ruff check` on changed files and `pytest tests/unit/agents/multi_agent_chat/test_mcp_discovery_migration.py` pass.
+Given: the Exa MCP server returns a 401/403, 429 rate-limit, or times out during `web_search_exa`/`web_fetch_exa`, When: the tool is invoked, Then: the capability returns `degraded=true` with `degradation_reason` and does not crash the chat turn.
+
+**Kỹ thuật:** add `EXA_MCP_CONNECTOR` to `SearchSourceConnectorType`, `MCP_SERVICES`, connector agent/searchable maps, and validation; create route-level `server_config` builder from `exa_api_key`; reuse `mcp_discovery` subagent with curated `allowed_tools` / `readonly_tools`.
+
+**Regression (post-Story 3.15):**
+Given: Story 3.15 finalizes the `WEB_RESULT` citation contract and `register_web_citations()` helper, When: the Exa MCP `web_search_exa` and `web_fetch_exa` tools are invoked, Then: their result URLs are registered as `WEB_RESULT` citations and render as `UrlCitation` chips in chat.
+Given: the 3.15 citation contract changes, When: Exa MCP tool tests run, Then: they pass without modification to the Exa connector logic (only citation registration call site may need updating).
+
+_FR-8 · FR-8.1 · OQ-4._
+
+> **🆕 Extend 2026-08-08 (SCP `sprint-change-proposal-2026-08-08.md`):** `web_search_exa`/`web_fetch_exa` là MCP tools return text trực tiếp — không qua `_capability_tool` hay citation registry. Agent nhận search results nhưng không có `[n]` labels để cite. Append ACs dưới đây.
+
+**Acceptance Criteria (appended 2026-08-08 — Exa MCP citation registration):**
+
+Given: the agent calls `web_search_exa` and receives results with URLs, When: the tool returns, Then: each result URL is registered as a `WEB_RESULT` citation in the `CitationRegistry`.
+Given: the agent calls `web_fetch_exa` for a specific URL, When: the tool returns, Then: the fetched URL is registered as a `WEB_RESULT` citation.
+Given: the registry contains Exa `WEB_RESULT` entries, When: the model emits `[n]` labels referencing them, Then: URL citation chips render in chat.
+And: existing MCP tool behavior (readonly, no HITL) is unchanged.
+
+**Kỹ thuật (appended):** hook vào MCP tool wrapper hoặc post-processing step — extract URLs from `web_search_exa` results, register URL directly for `web_fetch_exa`. Reuse `register_web_citations()` helper from Story 3.15 extension.
+
+> **Dependency note:** Story 2.10 reuses the `WEB_RESULT` citation contract that Story 3.15 will finalize. Because 2.10 was completed on 2026-08-05, it uses a provisional citation format; when 3.15 is merged, the E2 team should regression-test 2.10 against the final 3.15 citation contract.
+'''
+verify = "the backend persists a connector whose `config.server_config` points to `https://mcp.exa.ai/mcp` with `x-api-key` injected as a header, and `is_indexable` is forced to `false`"
+covers = ["R35"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-10-exa-mcp-search-connector"
+

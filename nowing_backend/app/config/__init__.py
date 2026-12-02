@@ -60,6 +60,7 @@ from app.config.entities import *  # noqa: E402, F403  # pi-lens-ignore: ast-gre
 from app.config.etl import *  # noqa: E402, F403  # pi-lens-ignore: ast-grep:no-star-imports -- namespace shim
 from app.config.events import *  # noqa: E402, F403  # pi-lens-ignore: ast-grep:no-star-imports -- namespace shim
 from app.config.gateway import *  # noqa: E402, F403  # pi-lens-ignore: ast-grep:no-star-imports -- namespace shim
+from app.config.hermes import *  # noqa: E402, F403  # pi-lens-ignore: ast-grep:no-star-imports -- namespace shim
 from app.config.llm import *  # noqa: E402, F403  # pi-lens-ignore: ast-grep:no-star-imports -- namespace shim
 from app.config.media import *  # noqa: E402, F403  # pi-lens-ignore: ast-grep:no-star-imports -- namespace shim
 from app.config.memory import *  # noqa: E402, F403  # pi-lens-ignore: ast-grep:no-star-imports -- namespace shim

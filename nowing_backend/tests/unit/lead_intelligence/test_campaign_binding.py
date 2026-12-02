@@ -81,10 +81,13 @@ def _make_orchestrator(
 
 @pytest.fixture(autouse=True)
 def _no_assign(monkeypatch):
+    # The bug-3 fail-visible fix (QA-REPRO-2026-12-02) made
+    # _assign_new_leads return an assignment summary dict; execute_and_persist
+    # now surfaces it, so the stub must match the real contract.
     monkeypatch.setattr(
         LeadGenOrchestrator,
         "_assign_new_leads",
-        AsyncMock(return_value=None),
+        AsyncMock(return_value={"assignment_status": "skipped", "total_assigned": 0}),
     )
 
 

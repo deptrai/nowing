@@ -1,0 +1,111 @@
+# Epic 46 — Platform Match Queue — `platform_corpus` + `match_mode='pool'` + pay-per-match (Platform stage) [skeleton — tech 4-lens 12 + analyst 8 + architect 7 + dev 10 findings, 2026-11-18]
+
+[[entry]]
+id = 1
+type = "story"
+title = "`platform_corpus` table + materialization seam"
+description = '''
+- [ ] Model `app/models/platform_corpus.py` mới + re-export `app/models/__init__.py`; enums `CorpusEntitySide`/`CorpusStatus` trong `app/db/enums.py` (dev D1/D2). Migration `253_platform_corpus` (chain off head `252`; `alembic heads` trước; comment "intentionally NO RLS" + nosemgrep note — dev D10).
+
+Acceptance criteria (v6):
+- [ ] Model `app/models/platform_corpus.py` mới + re-export `app/models/__init__.py`; enums `CorpusEntitySide`/`CorpusStatus` trong `app/db/enums.py` (dev D1/D2). Migration `253_platform_corpus` (chain off head `252`; `alembic heads` trước; comment "intentionally NO RLS" + nosemgrep note — dev D10).
+- [ ] New table `platform_corpus` (non-RLS platform-scoped — webset_campaigns precedent): `{id UUID PK, entity_side ('buyer'|'supplier'), status ('active'|'tombstoned') default 'active', canonical keys (tax_id NULL, phone_hash/email_hash NULL, domain NULL), categories[], locations[], rating float NULL, verified bool NULL, attributes JSONB — WHITELIST entity-level fields only, KHÔNG contact_name/personal fields (analyst G5), source_workspace_id, source_lead_id, source_lead_workspace_id (soft ref composite, NO FK), first_seen_at, last_seen_at, embedding Vector(1536) NULL — cột có sẵn nhưng v1 KHÔNG populate}`; index `(entity_side, status)`, partial index tax_id `WHERE tax_id IS NOT NULL`, cột stored `dedup_key String NOT NULL` + `UniqueConstraint('dedup_key')` — formula deterministic (architect A3): `dedup_key = 'tax:'+tax_id | 'dom:'+domain | 'ph:'+phone_hash | 'em:'+email_hash` theo thứ tự ưu tiên, compute app-side trong materialize fn (dev D3 — không generated column); `ON CONFLICT (dedup_key)` refresh `last_seen_at`+`attributes` (last-writer-wins); `delivered_count` int default 0 (architect A2 metric).
+- [ ] Materialization seam CHỐT — trong orchestrator, ngay sau `ingest_batch` thành công (review C1): điểm này có đủ `list[NormalizedLead]` (rating/verified/tax_id — review C3: lead_dicts/leads table KHÔNG có rating/verified) + `campaign_spec` (đọc `spec.visibility` trực tiếp — review C2: không phụ thuộc extra_metadata tag chỉ-supply) + `summary['accepted_lead_ids']`. Điều kiện: `spec.visibility=='poolable'` AND B2B gate AND lead ∈ accepted. Upsert ON CONFLICT (entity hash) DO UPDATE `last_seen_at`+attributes.
+- [ ] Failure semantics: FAIL-OPEN giống junction precedent (`begin_nested` SAVEPOINT) — corpus upsert lỗi không được rollback ingest; counter `corpus_upsert_failed` trong run stats (review C1). **Bulk upsert 1 statement `INSERT ... ON CONFLICT` cho cả batch, không per-lead statement** (architect A7). `corpus_service.py` sở hữu CẢ writes (`materialize_poolable_entities`) LẪN reads (`CorpusQueryService` 46.2) — 1 module 1 owner.
+- [ ] Quota/abuse lớp 1: poolable-contribute chỉ qua campaign-managed path.
+- [ ] Tests: materialize pass/block matrix (B2B yes/no, poolable yes/no, direction demand+supply); dedup upsert idempotent + `last_seen_at` refresh; corpus row không lộ B2C; upsert-fail không ảnh hưởng ingest.
+'''
+verify = "[ ] Model `app/models/platform_corpus.py` mới + re-export `app/models/__init__.py`; enums `CorpusEntitySide`/`CorpusStatus` trong `app/db/enums.py` (dev D1/D2). Migration `253_platform_corpus` (chain off head `252`; `alembic heads` trước; comment \"intentionally NO RLS\" + nosemgrep note — dev D10)."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "46-1-platform-corpus-table-materialization-seam"
+
+[[entry]]
+id = 2
+type = "story"
+title = "`match_mode='pool'|'hybrid'` routing + corpus query"
+description = '''
+- [ ] Validator mở theo ma trận đã chốt (trên); update tất cả hardcoded tests (danh sách ở anchors).
+
+Acceptance criteria (v6):
+- [ ] Validator mở theo ma trận đã chốt (trên); update tất cả hardcoded tests (danh sách ở anchors).
+- [ ] `CorpusQueryService` (module mới `app/lead_intelligence/services/corpus_service.py`): non-RLS table nên dùng session bình thường — KHÔNG cần `internal_service` GUC (review C4); filter `status='active'` luôn (tombstoned invisible — C10) **+ freshness `last_seen_at > now() - CORPUS_FRESHNESS_DAYS` (default 90, config — architect A5: corpus không tự hết hạn)**; criteria THEO DIRECTION (review C6): `demand`+pool → query `entity_side='buyer'` derive từ `icp_criteria` (industries/locations); `supply`+pool → query `entity_side='supplier'` theo `supply_criteria` (categories/locations/min_rating/require_verified — lọc tại QUERY-TIME bằng SQL WHERE + `.overlap(list)` cho ARRAY categories/locations — dev D5: không filter in-Python). Embedding-optional: v1 structured-only (không populate embedding ở 46.1 → không query được → pin rõ).
+- [ ] Execute path seam CHỐT (review C5): `match_mode='pool'` → corpus fetch NGAY sau derive campaign params (~orchestrator :660) TRƯỚC `resolve_adapters` — né early-return 'degraded' :661-672; synth `NormalizedLead` từ corpus rows — `source='platform_corpus'`, `extra_metadata={'origin':'corpus','corpus_id':str(id)}`, KHÔNG copy `source_workspace_id` (dev D6); skip hẳn adapter loop. `'hybrid'` → extend `all_normalized_leads` TRƯỚC `total_discovered = len(...)` (:762) để dedup/counters đúng — **stats counter `corpus_leads`** riêng để phân biệt nguồn (architect A6).
+- [ ] Corpus-origin leads **SKIP `_score_and_enrich`** (micro-LLM + ConfidenceGate — corpus entities đã B2B-gated, không tốn LLM spend lại — review C5); vẫn qua `_apply_supply_post_filter` khi direction='supply' (guard direction-scoped đã đúng — C6).
+- [ ] Junction `campaign_leads` += role `'matched_buyer'`/`'matched_supplier'` cho corpus-origin (phân biệt mined) — caller phân biệt qua `extra_metadata['origin']`.
+- [ ] FE contract += 3 fields (create-input + campaignSchema); builder selector `match_mode` (default 'mine'; `pool`/`hybrid` chỉ enable khi `corpus_scope='platform_b2b'`); `from_campaign_create_input` mở gate.
+- [ ] Tests: truth-table đủ matrix mới (incl. demand+poolable valid, private+pool valid); pool-only run 0 adapters không degraded; hybrid dedup; corpus leads skip enrichment; role tags; wire contract.
+'''
+verify = "[ ] Validator mở theo ma trận đã chốt (trên); update tất cả hardcoded tests (danh sách ở anchors)."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "46-2-match-mode-pool-hybrid-routing-corpus-query"
+
+[[entry]]
+id = 3
+type = "story"
+title = "`campaign_matches` queue + delivery + charge-per-match"
+description = '''
+- [ ] New table `campaign_matches` `{id, buyer_campaign_id FK→lead_campaigns, buyer_workspace_id (RLS predicate — pattern 251), run_id FK NULL, corpus_id FK→platform_corpus, entity_side, status ('matched'|'delivered'|'failed'|'rejected'|'refunded' — 'failed' cho delivery error, review C11), delivere
+
+Acceptance criteria (v6):
+- [ ] New table `campaign_matches` `{id, buyer_campaign_id FK→lead_campaigns, buyer_workspace_id (RLS predicate — pattern 251), run_id FK NULL, corpus_id FK→platform_corpus, entity_side, status ('matched'|'delivered'|'failed'|'rejected'|'refunded' — 'failed' cho delivery error, review C11), delivered_lead_id, matched_at, delivered_at, cost_micros bigint, refund_reason, attributes JSONB}`; **partial unique index** `uq_campaign_matches_active (buyer_campaign_id, corpus_id) WHERE status != 'failed'` (review C9+C11): entity matched/billed 1 lần/vòng đời campaign — re-run chỉ deliver entities MỚI (incremental billing, đúng semantics pay-per-match); `failed` giải phóng slot để retry ở run sau; `refunded`/`rejected` vẫn chặn re-deliver (không ship lại data đã bị refund/reject).
+- [ ] Model `CampaignMatch` vào `app/models/campaigns.py` + enum `CampaignMatchStatus`/`MatchRefundReason` trong `app/db/enums.py` (dev D1/D2); migration `254_campaign_matches` tenant RLS predicate trên `buyer_workspace_id` (pattern 251 — dev D10).
+- [ ] Match writer seam: corpus hits ghi `campaign_matches` status='matched' trong cùng run; deliver (ingest_batch vào buyer ws) → 'delivered' + `delivered_lead_id`; delivery throw → 'failed' (retry tự nhiên qua partial unique ở run sau — không cần reaper riêng v1). **Delivery order pin (dev D4): bulk `ingest_batch` 1 lần cho mọi matched entities → map `accepted_lead_ids` → SAU ĐÓ per-entity savepoint {match row, charge, junction}; charge-fail → match 'failed' + lead vẫn ở buyer ws + counter `unbilled_deliveries` (documented trade-off — không rollback lead).** **Atomicity per entity (architect A1): mỗi entity wrap `session.begin_nested()` riêng cho {ingest, match row, charge, junction} — fail → release + log + counter `delivery_failed` + tiếp entity sau (không fail cả run). Lead exclusivity v1 = NON-EXCLUSIVE (architect A2): cùng corpus entity deliver được cho nhiều buyer ws/campaigns — `delivered_count` trên corpus row +1 mỗi delivery; exclusive matching = Platform sau.**
+- [ ] Charge seam: `bill_match_delivery(session, workspace_id, match_id, micros)` mới trong billing service (precedent `_charge_web_crawl` billing.py:422-447 — ghi BillingEvent audit TRƯỚC debit + `wallet_credit.apply_debit` + spend cap check); `MATCH_DELIVERY_MICROS_PER_MATCH` config đọc live; `cost_micros` lưu `campaign_matches` + rollup `campaign_runs.cost_micros`; token tag `match_id` qua contextvar pattern. **Charge scope theo direction (analyst G1 — ux-plan §9 "monetize seller side, buyer = free intake"): v1 CHỈ charge `direction='demand'` matches; `direction='supply'` matches free** (subsidize buyer-intent inventory cold-start). **Dedup-billing guard (analyst G2): chỉ bill khi ingest produce lead MỚI — nếu `ingest_batch` dedupe trong buyer ws (key `(workspace_id, value_hmac)`) → `cost_micros=0` + counter `deduped_matches`, KHÔNG charge cho dup trong chính ws buyer.** Rollout flag (analyst G6): `MATCH_DELIVERY_MICROS_PER_MATCH` default **0** cho tới khi 46.4 refund path ship (seam sẵn, giá 0 — tránh charge mà chưa có SLA remedy).
+- [ ] Notification: `NotificationType` += `'match_delivered'`. PAT: `Permission` += `MATCHES_READ`; `GET /campaigns/{id}/matches` list (page + status filter) — reader đầu tiên. `campaign_to_response` += `match_mode`/`corpus_scope`/`visibility` qua input_payload → spec_snapshot fallback (precedent supply_criteria 45.1 — dev D9).
+- [ ] Tests: match lifecycle matched→delivered/failed; partial unique (failed frees slot, delivered blocks); charge ledger row + audit trước debit; 0-match run cost 0; notification; PAT scope enforce.
+'''
+verify = "[ ] New table `campaign_matches` `{id, buyer_campaign_id FK→lead_campaigns, buyer_workspace_id (RLS predicate — pattern 251), run_id FK NULL, corpus_id FK→platform_corpus, entity_side, status ('matched'|'delivered'|'failed'|'rejected'|'refunded' — 'failed' cho delivery error, review C11), delivered_"
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "46-3-campaign-matches-queue-delivery-charge-per-match"
+
+[[entry]]
+id = 4
+type = "story"
+title = "SLA auto-refund + corpus takedown + abuse guard"
+description = '''
+- [ ] Task mới `auto_refund_match_task` (pattern `phone_waterfall_worker.py:84-115`: `run_async_celery_task` + `async_session_maker` + `set_request_tenant_context` — **pin `workspace_id=buyer_workspace_id` vì `campaign_matches` buyer-ws RLS'd, thiếu tenant ctx thì mọi write bị block** — architect A4
+
+Acceptance criteria (v6):
+- [ ] Task mới `auto_refund_match_task` (pattern `phone_waterfall_worker.py:84-115`: `run_async_celery_task` + `async_session_maker` + `set_request_tenant_context` — **pin `workspace_id=buyer_workspace_id` vì `campaign_matches` buyer-ws RLS'd, thiếu tenant ctx thì mọi write bị block** — architect A4) + `BillingService.auto_refund_match(workspace_id, match_id, user_id, reason)`: lock `campaign_matches` row FOR UPDATE, refund đúng `match.cost_micros`, status='refunded' + `refund_reason`, BillingEvent event_type mới + cap accounting RIÊNG (AD-110 scoped) — review C8: `auto_refund_lead_task` không reuse được (hard-require PhoneWaterfallLog).
+- [ ] Refund window `MATCH_REFUND_SLA_HOURS` **default 72** (analyst G4: 24h là precedent machine-detected telco codes; match quality cần NGƯỜI verify → 72h) + `refund_reason` enum `{invalid_contact, not_matching_criteria, duplicate, tombstoned}` — nền SLA quantitative (§9 Murat); producer = `POST /{ws}/campaigns/{id}/matches/{match_id}/report-invalid` — **endpoint ship TRONG 46.4** cùng task (dev D7: backend pair; 46.5 chỉ wire nút FE).
+- [ ] Corpus takedown (review C10 — PDPD erasure in-scope): hook vào lead-deletion + workspace-deletion/offboard paths → `platform_corpus.status='tombstoned'` theo `source_lead_id`/`source_workspace_id`; `CorpusQueryService` filter tombstoned (đã pin 46.2); matches 'matched'/'delivered' trỏ entity tombstoned → auto-'rejected' + refund nếu đã charge.
+- [ ] Corpus abuse guard: rate-limit corpus queries per workspace — constants `CORPUS_QUERIES_PER_WS_PER_DAY` (pattern quota Epic 44.3 trong campaign_service, hoặc `rate_limiter.py`) — cross-ws query không được là đường vòng build DB đối thủ (§10 abuse guard); contribution stats derive từ `platform_corpus.source_workspace_id` GROUP BY — free metric cho fairness pricing sau (analyst G8).
+- [ ] Tests: producer→task→ledger refund đúng micros; window expiry; cap riêng không trộn; tombstone → invisible + pending matches handled; abuse quota 429.
+'''
+verify = "[ ] Task mới `auto_refund_match_task` (pattern `phone_waterfall_worker.py:84-115`: `run_async_celery_task` + `async_session_maker` + `set_request_tenant_context` — **pin `workspace_id=buyer_workspace_id` vì `campaign_matches` buyer-ws RLS'd, thiếu tenant ctx thì mọi write bị block** — architect A4) "
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "46-4-sla-auto-refund-corpus-takedown-abuse-guard"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Match queue UI + buyer-intake subset + e2e"
+description = '''
+- [ ] FE: matches tab trong campaign detail (reuse Epic 45 patterns) — status badges (5 values incl. failed), cost_micros, report-invalid → refund seam (46.4); match_mode/corpus_scope/visibility display.
+
+Acceptance criteria (v6):
+- [ ] FE: matches tab trong campaign detail (reuse Epic 45 patterns) — status badges (5 values incl. failed), cost_micros, report-invalid → refund seam (46.4); match_mode/corpus_scope/visibility display.
+- [ ] Buyer-intake subset UI (§10): "cần gì / ở đâu / mức giá" map → `direction='supply'` + `visibility`/`match_mode` — simplified entry, có thể chỉ là preset trong builder.
+- [ ] **Two-workspace fixture + shared RLS fixture** (deliverable của story — chưa tồn tại, review C12): integration conftest dùng `create_all` KHÔNG tạo RLS policies → e2e phải ENABLE+FORCE RLS thủ công cho `campaign_matches` (+ bảng liên quan) theo precedent `tests/integration/rls/test_composite_client_rls.py:79-80`; assert CẢ HAI CHIỀU: (a) corpus read được cross-ws qua CorpusQueryService, (b) ws B KHÔNG đọc được `campaign_matches` của ws A khi không set GUC.
+- [ ] e2e integration (real PAT): supply `visibility='poolable'` → corpus materialize → demand `match_mode='pool'` ws khác → match row + delivered lead + charge + refund path; PDPD gate (B2C không vào corpus); scheduled re-run chỉ deliver entities mới.
+- [ ] Docs/test-summary; ops verify.
+'''
+verify = "[ ] FE: matches tab trong campaign detail (reuse Epic 45 patterns) — status badges (5 values incl. failed), cost_micros, report-invalid → refund seam (46.4); match_mode/corpus_scope/visibility display."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "46-5-match-queue-ui-buyer-intake-subset-e2e"
+

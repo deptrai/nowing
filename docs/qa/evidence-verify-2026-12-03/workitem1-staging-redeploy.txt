@@ -1,0 +1,44 @@
+=== A. DEPLOY STATUS (Dokploy) ===
+deploymentId UPQrQdZ0LGxLVO_rteuPH status=done errorMessage=null
+createdAt 2026-12-02T20:35:08.299Z finishedAt 2026-12-02T20:36:01.746Z
+app: nowing-stg-api applicationId Cd8skL2rBLKj1Z3qwItno customGitBranch=verify/staging-6b43ec189 dockerfile=nowing_backend/Dockerfile
+
+=== B. BRANCH SHA PIN ===
+origin/verify/staging-6b43ec189 = 6b43ec189c739650a7d987e3e016f397290e1557
+6b43ec189 (git rev-parse)          = 6b43ec189c739650a7d987e3e016f397290e1557
+match: YES
+6b43ec189 is ancestor of origin/develop (a2a985d6b): YES
+
+=== C. CONTAINER CODE SHA (SSH epsilon, container nowing-stg-api-ohlhpw.1.tglnomdfpf5ldr177fyr0staw) ===
+image sha256:cce6dc10d5daf662dfafb05d9417685b3bee645dc8205fe1354fab6c1c517cb1
+started 2026-12-02T20:36:04.613376506Z, restarts=0, health=healthy
+
+md5 container vs git 6b43ec189:
+  app/routes/campaign_routes.py            6e3f472b829b030b53149179ac2c71b6 == MATCH (develop tip differs: 3ef6e6a0...)
+  app/app.py                               7c7b110c355a9f3746b8a3e79bcbe6c3 == MATCH
+  app/lead_intelligence/services/lead_gen_orchestrator.py 593c1a2f... == MATCH
+  app/lead_intelligence/services/micro_extraction_worker.py 2efb6553... == MATCH
+  alembic/versions/250..253               all MATCH
+
+container has NO 258-262 migration files: PASS (grep -cE "^(258|259|260|261|262)_" = 0)
+
+persist fix present in image:
+  lead_gen_orchestrator.py:1135  await session.commit()
+  micro_extraction_worker.py:43  _PER_CALL_TIMEOUT = 10.0
+
+=== D. MIGRATION STATE (staging DB nowing-infra-mowpqb-db-1) ===
+alembic_version = 253 (single row)
+lead_campaigns / campaign_runs / campaign_leads exist (to_regclass non-null)
+workspace_tables.key = 'default' (1 row)
+leads: total=69, null_ws=0, ws1=69, other_ws=0
+campaign_runs=3 (all succeeded), campaign_leads=69, lead_campaigns=2
+
+=== E. SMOKE API ===
+GET  /health                              HTTP 200 {"status":"ok","build_id":"unknown","redis":"connected"}
+POST /auth/jwt/login (e2e-test@nowing.net) HTTP 200 {"authenticated":true,"access_expires_at":1796247780}
+GET  /users/me (session cookie)           HTTP 200 email=e2e-test@nowing.net balance=49979776
+GET  /api/v1/workspaces                   HTTP 200 (workspace id=1 AnSang Hunt Workspace)
+GET  /api/v1/workspaces/1/leads?limit=1    HTTP 200 total=69 items workspace_id=1
+
+container errors last 40m: only pre-existing LiteLLM Router ERROR (lowest_tpm_rpm async_log_success_event NoneType)
+  = same known issue as 2026-10-09 pre-deploy; NOT a new anomaly.

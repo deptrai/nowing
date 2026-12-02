@@ -1,0 +1,49 @@
+{
+  "status": "partial",
+  "total_discovered": 48,
+  "total_deduplicated": 44,
+  "degraded_sources": [
+    "enterprise",
+    "muaban_bds",
+    "muasamcong",
+    "social",
+    "telegram",
+    "websets"
+  ],
+  "table_id": null,
+  "deduplication_summary": {
+    "raw_count": 48,
+    "deduplicated_count": 44,
+    "dnc_suppressed_count": 0,
+    "failed_count": 0,
+    "assignment_status": "assigned",
+    "assigned_count": 38
+  },
+  "execution_time_ms": 28008.96,
+  "source_latency_ms": {
+    "batdongsan": 2201.62,
+    "chotot": 23062.23,
+    "muaban_bds": 768.55,
+    "vn_jobs": 13498.23,
+    "enterprise": 699.46,
+    "muasamcong": 1033.7,
+    "social": 765.36,
+    "telegram": 765.59,
+    "shopee": 765.79,
+    "tiktok_shop": 765.84,
+    "news": 765.89,
+    "websets": 783.13
+  },
+  "deduplication_rate": 0.0833,
+  "location_match_metadata": {
+    "matched_count": 44,
+    "outside_count": 0,
+    "threshold": 65.0,
+    "zero_leads_reason": null,
+    "zero_leads_diagnostics": []
+  },
+  "supply_filter_counters": {},
+  "campaign_id": "ade39318-bef6-4091-a95d-f3e3f5fe8583",
+  "campaign_run_id": "c336cac9-7bcb-4d5f-b811-570394f1036b",
+  "leads_count": 44
+}

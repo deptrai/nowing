@@ -1,0 +1,360 @@
+# Epic 3 — Knowledge Base + Long-Term Memory
+
+[[entry]]
+id = 6
+type = "story"
+title = "Citation Scroll-to-Highlight in Full Document Editor"
+description = '''
+Click citation nhảy đúng đoạn chunk trong full editor,, để tôi lần ngược câu trả lời về nguồn chính xác.
+
+Acceptance criteria (v6):
+Given: một citation trong chat, When: bấm "Open" mở full editor, Then: editor scroll tới + highlight đúng chunk (truyền `chunkId`, không chỉ `documentId`).
+And: `editorPanelAtom` có trường `chunkId` + highlight state; And: không có chunk match thì fallback về đầu document + thông báo.
+Given: `chunkId` trong citation không tồn tại (chunk not found) hoặc document đã bị re-index, When: editor mở, Then: editor fallback về đầu document và hiển thị error thay vì crash.
+**UX Notes (nhẹ, brownfield):** bám component `nowing_web/components/citation-panel/citation-panel.tsx` (đã có scroll/highlight chunk) + editor hiện có — chỉ mở rộng state, KHÔNG thiết kế mới. Cần contract đầy đủ → `bmad-ux`.
+_NFR-6 · AD-DEFER-1._
+'''
+verify = "editor scroll tới + highlight đúng chunk (truyền `chunkId`, không chỉ `documentId`)"
+covers = ["R85"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-6-citation-scroll-to-highlight-in-full-document-edit"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Memory Retention, Right-to-Delete & Legal Readiness"
+description = '''
+Retention + right-to-delete cho memory và dữ liệu scrape lưu dài hạn,, để nowing đáp ứng ToS/bản quyền/PII và người dùng kiểm soát dữ liệu (chốt TRƯỚC GA cloud).
+
+Acceptance criteria (v6):
+Given: một `Memory` có `memory_versions`/`memory_relations`/embedding, When: thực hiện right-to-delete (erasure), Then: memory + versions + relations + embedding bị purge (hoặc anonymize theo policy) — test e2e: create→correct→cite→erase→assert sạch mọi bảng.
+Given: dữ liệu phái sinh từ scrape, When: có ToS takedown theo nguồn, Then: bulk-delete theo `source_type`/`source_id` (cần provenance tag).
+And: policy tách rõ **self-host vs cloud** (RS-6); And: data export (RS-8); And: doc retention (mig 176) được nối vào cùng policy.
+Given: `source_type`/`source_id` dùng cho ToS takedown bị thiếu hoặc không hợp lệ, When: thực hiện bulk-delete, Then: hệ thống trả `invalid_source` và không xóa memory không liên quan.
+_OQ-3 · AR-4 · AD-DEFER-4._
+'''
+verify = "memory + versions + relations + embedding bị purge (hoặc anonymize theo policy) — test e2e: create→correct→cite→erase→assert sạch mọi bảng"
+covers = ["R144", "R164", "R166"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-7-memory-retention-right-to-delete-legal-readiness"
+
+[[entry]]
+id = "7followup"
+type = "story"
+title = "Retention Hardening"
+description = '''
+Retention settings có DB-level guards + concurrent safety + test robustness,, để retention không corrupt dưới concurrent access và tests không pass for wrong reasons.
+
+Acceptance criteria (v6):
+Given: concurrent retention update trên cùng workspace, When: 2 requests update document_retention_days cùng lúc, Then: dùng SELECT FOR UPDATE tránh last-write-wins.
+Given: test_archived_document_excluded_from_hybrid_search, When: chạy, Then: có negative assertion verify cả 2 chunks tồn tại trong DB trước khi assert search filter.
+Given: test-archived-sync.spec.ts, When: backend không chạy, Then: test skip với clear message thay vì fail.
+Given: data-retention.spec.ts, When: test fail mid-execution, Then: workspace cleanup chạy trong finally block.
+
+_Source: code review defer items từ 3-7. Priority: P2. Effort: 1-2 days. Trigger: khi có concurrent retention updates._
+'''
+verify = "dùng SELECT FOR UPDATE tránh last-write-wins"
+covers = ["R141", "R142", "R143", "R144", "R147", "R148", "R149", "R37", "R38", "R39", "R40", "R42", "R43", "R44", "R36", "R79", "R118", "R119", "R120", "R85", "R87", "R164", "R165", "R166"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-7-followup-retention-hardening"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Memory Recall Eval-Gate"
+description = '''
+Một eval gate đo chất lượng recall của memory trên `nowing_evals`,, để không ship recall rác (agent "đoán" thay vì "nhớ").
+
+Acceptance criteria (v6):
+Given: harness `nowing_evals` (đã có `retrieval.py` recall@k/MRR/nDCG + `wilson_ci`), When: thêm **suite memory-recall** nhắm `nowing_recall`/`/memories/search`, Then: suite chạy được qua CLI với dataset gán nhãn.
+Given: cần đo chất lượng, When: định nghĩa oracle "recall hit" (top_k≤5 + ngưỡng similarity, verify RS-2) + thêm metric **noise-rate**, Then: đo được precision@5 và noise với Wilson CI.
+Given: baseline đã đo, When: chốt **số SM-10** (precision@5 ≥ 0.80, noise ≤ 0.10) — **cấm placeholder "≥X%"**, Then: gate chặn ship nếu chưa đạt (RS-7).
+And: MCP selfcheck CI (AR-8) chạy trong pipeline.
+Given: dataset của `memory-recall` eval bị rỗng hoặc `gate.yaml` thiếu `judge_model`/`oracle`, When: `nowing_evals run memory recall` khởi động, Then: nó raise `QualityBenchmarkConfigError` với validation message rõ ràng và không gọi judge.
+_NFR-8 · AR-1 (re-scoped: extend harness, KHÔNG bootstrap) · AR-3 · AR-8 · RS-2 · SM-10._
+**Phối hợp (KHÔNG hard forward-dep):** dựng suite/harness/label dataset chạy độc lập được; chỉ **đo baseline cuối** trên corpus sau 3.10 (legacy data safety) và sau khi 8.4a đông cứng auto-extract. 3.10 & 8.4a là **P0 theo ưu tiên** (mitigate rủi ro prod), không chặn khởi động story này.
+'''
+verify = "suite chạy được qua CLI với dataset gán nhãn"
+covers = ["R87", "R141", "R143", "R148", "R160", "R165"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-9-memory-recall-eval-gate"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Legacy Memory Data Safety"
+description = '''
+Migration 178 drop legacy `memory_md` columns safely,, để no user memory is lost when the new `Memory` table goes live.
+
+Acceptance criteria (v6):
+Given: production DB, When: truy vấn `alembic_version` + lịch sử deploy, Then: ghi rõ 178 đã apply prod chưa (ops ticket **trong ngày** — time-sensitive).
+Given: cấu hình backup/PITR, When: kiểm tra retention, Then: gia hạn retention phủ mốc trước-178 + chụp snapshot "pre-memory-remediation", verify restorable trên non-prod.
+Given: `178_drop_legacy_memory_columns.py` trên `develop`, When: sửa `upgrade()`, Then: thêm bước backfill: đọc `memory_md`/`shared_memory_md` non-empty → parse → insert `memories` (`source_type='manual'`) **TRƯỚC** `DROP COLUMN`, kèm verify count.
+Given: ngay trước khi deploy 178 lên prod, When: re-check `users_with_memory`/`workspaces_with_shared_memory`, Then: =0 (an toàn drop) HOẶC đã được backfill cover.
+And: gate: KHÔNG merge/deploy 178 lên production nếu `upgrade()` chưa có backfill.
+_FR-36 · AR-2._
+'''
+verify = "ghi rõ 178 đã apply prod chưa (ops ticket **trong ngày** — time-sensitive)"
+covers = ["R43", "R142", "R147"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-10-legacy-memory-data-safety"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Memory Dedupe & Confidence Tuning"
+description = '''
+Validate/tune ngưỡng dedupe + confidence qua eval,, để memory không thành "bãi rác" (nhớ trùng/nhiễu) mà cũng không merge nhầm.
+
+Acceptance criteria (v6):
+Given: dedupe primitive đã có (`repository.py` cosine<0.08 + `update_on_duplicate`, đã wire auto-extract `extraction.py`), When: chạy bench dedupe precision/recall trên `nowing_evals`, Then: đo được tỷ lệ merge đúng/sai.
+And: tune ngưỡng cosine + confidence default (0.7) dựa trên số đo; And: phủ cả path auto-extract lẫn manual create.
+Given: một memory row có embedding rỗng hoặc malformed trong bench dedupe, When: tính cosine similarity, Then: hệ thống log `invalid_embedding`, bỏ qua row đó, và tiếp tục tuning ngưỡng.
+_AR-3 · gắn với 3.9._
+'''
+verify = "đo được tỷ lệ merge đúng/sai"
+covers = ["R141", "R142", "R143", "R144", "R147", "R148", "R149", "R37", "R38", "R39", "R40", "R42", "R43", "R44", "R36", "R79", "R118", "R119", "R120", "R85", "R87", "R164", "R165", "R166"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-11-memory-dedupe-confidence-tuning"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Memory Security"
+description = '''
+Memory an toàn multi-tenant + có audit,, để recall không rò rỉ cross-tenant và mọi memory write có vết.
+
+Acceptance criteria (v6):
+Given: quyền `memory:*` đã backfill (mig 177), When: gọi mọi memory endpoint + MCP tool, Then: permission được enforce (test khẳng định, không chỉ tin backfill).
+Given: 2 workspace/user khác nhau, When: recall/search, Then: không trả memory cross-tenant (test isolation, NFR-5).
+And: mọi memory write (create/correct/delete) ghi **audit log** (hiện chỉ `logger.warning`).
+Given: một user không có quyền `memory:read` hoặc thuộc workspace khác, When: gọi memory endpoint/MCP tool, Then: request bị denied với 403 và ghi `unauthorized_memory_access` vào audit log.
+_AR-9 · NFR-2/NFR-5 (memory-scoped)._
+'''
+verify = "permission được enforce (test khẳng định, không chỉ tin backfill)"
+covers = ["R80", "R83", "R149"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-12-memory-security"
+
+[[entry]]
+id = 13
+type = "story"
+title = "First-Run Value"
+description = '''
+> **Vì sao story này tồn tại (readiness P-4 / C-2).** Verify code 2026-07-25: `MemoryExtractionService` chỉ có **`extract_from_turn`** (`app/services/memory/extraction.py:118`) — không có đường extract từ scrape run, deep research, hay document. Workspace mới **không seed gì** (grep `seed|sample|onb
+
+Acceptance criteria (v6):
+Given: người dùng mới vừa tạo workspace, When: chạy **một** research/scrape run (8 platform / 14 verb sẵn có, hoặc deep research), Then: run sinh memory `source_type = SCRAPER_RUN` + provenance — **không cần chat trước**.
+Given: run vừa xong, When: gọi `nowing_recall`, Then: trả fact **có citation trỏ về run gốc**, không rỗng.
+Given: người dùng mới hoàn toàn, When: đo signup → run đầu → recall có nội dung, Then: **≤ 15 phút** (M1).
+And: tôn trọng kill-switch `MEMORY_AUTO_EXTRACT_ENABLED` + `workspaces.memory_auto_extract_enabled` (`8-8` done) và spend cap (`8-7`).
+And: memory sinh ra đếm vào ngân sách 8.000 chars của **NFR-1b** — đây là ràng buộc, không phải ghi chú.
+Given: research run đầu tiên của người dùng mới trả về kết quả rỗng hoặc auto-extract pipeline lỗi (ví dụ kill-switch OFF hoặc vượt spend cap), When: `nowing_recall` được gọi, Then: nó trả `empty`/`error` status với message rõ ràng thay vì trả về rỗng im lặng.
+
+**Ghi chú kỹ thuật:**
+- Story này chính là **writer còn thiếu** cho `MemorySourceType.SCRAPER_RUN` (khai báo `app/db.py:572`, **hiện không ai ghi**).
+- ⚠️ **`Memory.source_id` là `Integer` (`app/db.py:2077`) còn `Run.id` là `UUID` (`app/db.py:3155`)** ⇒ **không dùng `source_id` cho run**; đi qua `source_run_id` của `AD-11.1`.
+- ⚠️ `RUNS_RETENTION_DAYS = 30` (`app/capabilities/core/runs.py:33`) ⇒ memory phải **tự chứa** ngữ cảnh; `Run` gốc sẽ biến mất.
+- **Dep mềm với `9-6a`:** provenance đầy đủ (`source_capability` + `source_input`) cần `9-6a`. Bản tối thiểu (`source_type` + `source_run_id`) chạy độc lập ⇒ **không chờ**.
+_FR-40 · M1 · brief §9 H-4 · `AD-11.1`._
+'''
+verify = "run sinh memory `source_type = SCRAPER_RUN` + provenance — **không cần chat trước**"
+covers = ["R44", "R118"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-13-first-run-value"
+
+[[entry]]
+id = 14
+type = "story"
+title = "Memory Injection"
+description = '''
+> **Vì sao (readiness C-1 / P-5, verify 2026-07-25).** Có **hai** đường recall, PRD chỉ mô tả một:
+
+Acceptance criteria (v6):
+Given: workspace có N memory bất kỳ, When: chạy một lượt chat, Then: memory injection dùng **top-k bounded** qua HNSW/GIN — chi phí **O(top-k), không O(N)**.
+Given: tổng memory render vượt ngân sách, When: inject, Then: **cắt ở đường đọc tại ≤ 8.000 chars** (không dựa vào `<memory_warning>`).
+Given: ngân sách đã chốt, When: đo, Then: DB p95 **≤ 150ms** cho injection và **≤ 300ms** cho recall tool — assert trong test, dùng hook **đã có** `_perf_log "[memory_injection] ... db=%.3fs total=%.3fs"`.
+Given: injection lỗi, When: rơi vào `except → return None`, Then: phát **counter** (hiện chỉ `logger.exception` ⇒ degrade im lặng).
+Given: auto-extract, When: chạy một lượt chat, Then: **regression test** khẳng định nó **không** nằm trên critical path (hiện đúng nhờ Celery, nhưng không test nào giữ).
+And: metric + tài liệu **tách tên** `memory_injection` ≠ `memory_recall`.
+
+Given: `/memories/search` và `nowing_recall`, When: trả kết quả, Then: **expose RRF score thật** thay cho `score=0.0` hardcode — để vế *"vượt ngưỡng similarity"* của FR-32 / NFR-1c **áp được**. `[thêm 2026-07-25 — nhận việc treo]`
+Given: truy vấn memory injection bị timeout hoặc embedding index unavailable, When: middleware rơi vào fallback, Then: nó tăng counter `memory_injection_timeout`/`unavailable` và trả `None` mà không block lượt chat.
+> **Vì sao việc này ở đây.** `search.py:97` **có** tính RRF score và `order_by(text("score DESC"))`, nhưng cùng file `return [row[0] for row in rows]` bỏ score đi, và `memories_routes.py:117` hardcode `score=0.0`. Không client nào thấy similarity. `nowing_evals/.../memory/recall/gate.yaml` buộc phải đặt `required_oracle_mode: rank_only`.
+>
+> **Việc này từng bị hoãn sang `3-11`, nhưng `3-11` đã `done` mà không làm** (*"dedupe đã wire; tuning ngưỡng optional qua 3-9"*). Hai note trỏ vòng vào nhau ⇒ mất chủ. Nhận về `3-14` vì `3-14` đã sửa đúng `search.py` và `AD-18` rule 1 (bounded top-k) **buộc** phải làm việc với score.
+>
+> ✅ Cập nhật 2026-08-01: `gate.yaml` đã trỏ đúng `Story 3.14`; `3-14` done.
+
+**Thứ tự:** nên chạy **trước khi chốt số SM-10** của `3-9`, vì **hai** lý do độc lập:
+1. `AD-18` rule 6 — baseline đo trên lượng inject phụ thuộc N thì không tái lập được.
+2. **Oracle đang bị làm yếu.** `rank_only` chỉ hỏi *"có trong top 5 không"*, không hỏi *"có đủ giống không"* ⇒ gate **PASS được với kết quả rác** tình cờ rank cao. Chốt SM-10 dưới oracle này sẽ ra số dễ hơn thực tế.
+
+Và là **điều kiện đi kèm** của `3.13`, vì `3.13` làm N tăng nhanh hơn.
+
+_NFR-1b/1c/1d · `AD-18` · tiền đề của NFR-8 · nhận việc treo từ `3-11` (expose RRF score)._
+'''
+verify = "memory injection dùng **top-k bounded** qua HNSW/GIN — chi phí **O(top-k), không O(N)**"
+covers = ["R40", "R87", "R119"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-14-memory-injection"
+
+[[entry]]
+id = 15
+type = "story"
+title = "Run Citations as Verifiable Sources"
+description = '''
+Scraper runs to be citable sources in chat,, để i can trace claims back to the exact run that produced them.
+
+Acceptance criteria (v6):
+Given: a chat answer that references data from a scraper run, When: the model emits a citation, Then: the citation points to the `Run` record (run id + capability + input snapshot) and renders as `run_<uuid>`.
+Given: a run citation in the UI, When: I click it, Then: it opens the run detail / citation panel showing the run output.
+And: citations carry a new `source_type = RUN` with structured fields; And: the `RUN` source type is supported by citation renderers and the citation panel.
+Given: the `Run` record referenced by a citation is missing or has been cleaned up after `RUNS_RETENTION_DAYS`, When: the citation is rendered, Then: the UI shows `run not found` with the input snapshot instead of a broken link.
+
+**Kỹ thuật:** add `RUN` to citation source enum, mint run citation from capability tool, parse `run_<uuid>` tokens in chat, render citation chip, open run in citation panel.
+_FR-13 · FR-39 · upstream PR #1619._
+
+> **🆕 Extend 2026-08-08 (SCP `sprint-change-proposal-2026-08-08.md`):** Story 3.15 cover sync `RUN` citations cho scraper runs. Gap phát hiện post-implementation: ChainLens Research `ResearchOutput.sources[]` (URL list) không được register as `WEB_RESULT` citation — `CitationSourceType.WEB_RESULT` enum có, `markers.py` render được, nhưng **0 code call `registry.register(WEB_RESULT, ...)`**. FR-24 yêu cầu "câu trả lời tổng hợp **có trích dẫn**" + "sources[] giữ nguyên thứ tự trích dẫn để map về citation UI" — **VIOLATED** cho ChainLens. Append ACs dưới đây để đóng gap.
+
+**Acceptance Criteria (appended 2026-08-08 — WEB_RESULT citations for ChainLens sources):**
+
+Given: a sync ChainLens research call completes with `ResearchOutput.sources[]`, When: the capability tool finalizes, Then: each source URL is registered as a `WEB_RESULT` citation in the `CitationRegistry` with its title and URL.
+Given: the registry contains `WEB_RESULT` entries, When: `normalize_citations()` resolves `[n]` ordinals, Then: they are rewritten to `[citation:https://...]` markers.
+Given: an assistant message contains `[citation:https://...]`, When: rendered in chat, Then: the `UrlCitation` chip displays with domain name + favicon, and clicking opens the URL in a new tab.
+Given: a ChainLens answer with 5 sources, When: the model emits `[1][3][5]` labels, Then: exactly 3 URL chips render, each linking to the correct source URL.
+And: existing `RUN` and `KB_CHUNK` citations continue to work unchanged.
+And: the `RUN` citation (run panel) and `WEB_RESULT` citations (URL chips) coexist — run chip shows "Source" opening run panel, URL chips show domain opening external link.
+
+**Kỹ thuật (appended):** add `register_web_citations(registry, sources: list[Source])` helper; call in `agent.py` sync ChainLens path after executor returns, before `attach_run_citation()`. Frontend: no changes — `citation-parser.ts` already handles `kind: "url"`, `UrlCitation` component already renders.
+'''
+verify = "the citation points to the `Run` record (run id + capability + input snapshot) and renders as `run_<uuid>`"
+covers = ["R68", "R71"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-15-run-citations-as-verifiable-sources"
+
+[[entry]]
+id = 16
+type = "story"
+title = "Open Knowledge Format (OKF) Export"
+description = '''
+To export my workspace knowledge base in Open Knowledge Format (OKF),, để i can move, archive, or integrate Nowing knowledge with other tools.
+
+Acceptance criteria (v6):
+Given: a workspace with documents, memories, and source provenance, When: I request an OKF export, Then: it produces a valid OKF bundle (documents, chunks, facts, relations, citations) that can be validated against the OKF schema.
+Given: the export, When: inspected, Then: it does not leak data from other workspaces and redacts API keys / secrets.
+Given: a workspace has no documents, memories, or source provenance, When: an OKF export is requested, Then: it returns a valid `empty` bundle with `item_count=0` instead of a 500 error.
+
+**Kỹ thuật:** build an export job over workspace-scoped `Document`, `Chunk`, `Memory`, `MemoryRelation`; serialize to OKF JSON; stream/limit size for large KBs.
+_FR-32 · RS-8 · upstream PR #1617._
+'''
+verify = "it produces a valid OKF bundle (documents, chunks, facts, relations, citations) that can be validated against the OKF schema"
+covers = ["R166"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-16-open-knowledge-format-okf-export"
+
+[[entry]]
+id = 17
+type = "story"
+title = "Memory Injection Bounded-Retrieval Performance Gate"
+description = '''
+A performance + regression gate proving `MemoryInjectionMiddleware` stays O(top-k),, để `AD-18` is not silently regressed as the product accumulates memories.
+
+Acceptance criteria (v6):
+Given: a workspace with 10,000 memory rows,
+When: `MemoryInjectionMiddleware.abefore_agent` runs,
+Then: the DB query uses the `ix_memories_embedding` (HNSW) or `ix_memories_content_search` (GIN) indexes with a `top_k`/`LIMIT` bound; a full-scan `SELECT ... ORDER BY created_at` without `LIMIT` is not present in the query plan.
+
+Given: the same 10,000-row workspace,
+When: measured over 100 turns,
+Then: p95 DB time ≤ 150ms and p95 total time ≤ 300ms.
+
+Given: the raw memory content for a single turn would exceed 8,000 chars,
+When: `render_bounded_memory_injection` is called,
+Then: it truncates/renders at most 8,000 chars and emits a `memory_injection_truncated` counter.
+
+Given: the middleware hits an exception,
+When: it falls back to `None`,
+Then: a `memory_injection_failure` counter is incremented (not just `logger.exception`).
+
+_Governed by `AD-18`, NFR-1b._
+'''
+verify = "the DB query uses the `ix_memories_embedding` (HNSW) or `ix_memories_content_search` (GIN) indexes with a `top_k`/`LIMIT` bound; a full-scan `SELECT ... ORDER BY created_at` without `LIMIT` is not present in the query plan"
+covers = ["R118"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-17-memory-injection-bounded-retrieval-performance-gat"
+
+[[entry]]
+id = 18
+type = "story"
+title = "Recall Precision / Noise Gate Ratification"
+description = '''
+To ratify a precise precision/noise threshold for `nowing_recall` on `nowing_evals` before scaling,, để nowing does not ship "AI guessing" instead of "AI remembering".
+
+Acceptance criteria (v6):
+Given: the `memory-recall` eval suite in `nowing_evals` already measures recall@k, MRR, nDCG, and Wilson CI,
+When: I add the `precision@5` and `noise_rate` metrics with a documented oracle,
+Then: `nowing_evals report memory recall` prints both metrics with confidence intervals and a pass/fail verdict.
+
+Given: a candidate threshold (e.g. `precision@5 ≥ 0.80`, `noise_rate ≤ 0.10`),
+When: the baseline is measured on the current corpus,
+Then: the chosen threshold is recorded in `_bmad-output/planning-artifacts/memory-recall-thresholds-2026-08-21.md` and wired into the CI gate so any PR that regresses recall below the threshold is blocked.
+
+Given: a regression in precision or noise,
+When: the CI gate runs,
+Then: it fails with a clear diff of metric deltas and a link to the oracle dataset, not a generic assertion failure.
+
+Given: the threshold document is missing or the oracle is empty,
+When: the gate runs,
+Then: it raises `QualityBenchmarkConfigError` with a validation message and does not silently pass.
+
+_FR-99 · AR-15 · NFR-8 · AD-46 · AR-1 · AR-3 · RS-7 · SM-10. Threshold artifact: `memory-recall-thresholds-2026-08-21.md`._
+'''
+verify = "`nowing_evals report memory recall` prints both metrics with confidence intervals and a pass/fail verdict"
+covers = ["R141", "R142", "R143", "R144", "R147", "R148", "R149", "R37", "R38", "R39", "R40", "R42", "R43", "R44", "R36", "R79", "R118", "R119", "R120", "R85", "R87", "R164", "R165", "R166"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-18-recall-precision-noise-gate-ratification"
+
+[[entry]]
+id = "18b"
+type = "story"
+title = "Projects Persistent Workspace & Modular Skills Hub"
+description = '''
+---
+
+Acceptance criteria (v6):
+---
+'''
+verify = "Verify against acceptance criteria in archive-v6 epics.md."
+covers = ["R141", "R142", "R143", "R144", "R147", "R148", "R149", "R37", "R38", "R39", "R40", "R42", "R43", "R44", "R36", "R79", "R118", "R119", "R120", "R85", "R87", "R164", "R165", "R166"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-18-projects-persistent-workspace-modular-skills-hub"
+

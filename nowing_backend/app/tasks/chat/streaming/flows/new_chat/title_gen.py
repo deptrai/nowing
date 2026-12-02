@@ -23,6 +23,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import text
 from sqlalchemy.future import select
 
 from app.db import NewChatMessage, NewChatThread, shielded_async_session
@@ -217,6 +218,9 @@ async def maybe_emit_title_update(
         accumulator.add(**title_usage)
     if generated_title:
         async with shielded_async_session() as title_session:
+            await title_session.execute(
+                text("SELECT set_config('app.internal_service', 'true', true)")
+            )
             title_thread_result = await title_session.execute(
                 select(NewChatThread).filter(NewChatThread.id == chat_id)
             )
@@ -247,6 +251,9 @@ async def await_pending_title_update(
         accumulator.add(**title_usage)
     if generated_title:
         async with shielded_async_session() as title_session:
+            await title_session.execute(
+                text("SELECT set_config('app.internal_service', 'true', true)")
+            )
             title_thread_result = await title_session.execute(
                 select(NewChatThread).filter(NewChatThread.id == chat_id)
             )

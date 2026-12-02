@@ -38,6 +38,7 @@ from app.services.social_copilot.mechanics_deconstructor import (
 )
 from app.services.social_copilot.outlier_detector import OutlierDetector
 from app.services.social_copilot.voice_learner import VoiceProfileLearner
+from app.tenant_context import set_request_tenant_context
 from app.users import get_auth_context
 
 router = APIRouter(prefix="/api/workspaces/{workspace_id}")
@@ -58,6 +59,7 @@ async def create_voice_profile(
 ) -> VoiceProfile:
     """Analyze writing sample (>= 100 words) and persist learned VoiceProfile in memories table."""
     client_id = getattr(auth.user, "client_id", None) or "default"
+    await set_request_tenant_context(session, workspace_id=workspace_id, client_id=client_id)
     learner = VoiceProfileLearner()
     try:
         profile = await learner.extract_voice_profile(
@@ -96,6 +98,7 @@ async def create_voice_profile(
 
     session.add(memory)
     await session.commit()
+    await set_request_tenant_context(session, workspace_id=workspace_id, client_id=client_id)
     await session.refresh(memory)
 
     if encryption.is_enabled():
@@ -115,6 +118,7 @@ async def list_voice_profiles(
 ) -> VoiceProfileListResponse:
     """List stored voice profiles for the workspace with tenant isolation (AD-31)."""
     client_id = getattr(auth.user, "client_id", None) or "default"
+    await set_request_tenant_context(session, workspace_id=workspace_id, client_id=client_id)
     stmt = (
         select(Memory)
         .where(
@@ -173,6 +177,7 @@ async def activate_voice_profile(
 ) -> VoiceProfile:
     """Set the specified voice profile as active exclusively across workspace & client."""
     client_id = getattr(auth.user, "client_id", None) or "default"
+    await set_request_tenant_context(session, workspace_id=workspace_id, client_id=client_id)
     # First, deactivate all other profiles in this workspace/client
     all_profiles_stmt = select(Memory).where(
         Memory.workspace_id == workspace_id,
@@ -214,6 +219,7 @@ async def activate_voice_profile(
         if encryption.is_enabled():
             encryption.encrypt_memory(memory)
         await session.commit()
+        await set_request_tenant_context(session, workspace_id=workspace_id, client_id=client_id)
         await session.refresh(memory)
         profile = VoiceProfile(**data)
         profile.id = memory.id
@@ -296,6 +302,7 @@ async def generate_viral_drafts(
 ) -> GenerateDraftsResponse:
     """Generate 3 platform-constrained, voice-matched viral post drafts."""
     client_id = getattr(auth.user, "client_id", None) or "default"
+    await set_request_tenant_context(session, workspace_id=workspace_id, client_id=client_id)
     # Resolve voice profile
     voice: VoiceProfile
     if request.voice_profile:

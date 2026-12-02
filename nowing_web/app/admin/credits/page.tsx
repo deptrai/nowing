@@ -198,7 +198,7 @@ export default function AdminCreditsPage() {
 					onClick={loadLedger}
 					className="h-9 rounded border bg-slate-100 px-3 text-sm hover:bg-slate-200"
 				>
-					Filter
+					{t("filter_btn")}
 				</button>
 				<button
 					type="button"
@@ -268,7 +268,9 @@ export default function AdminCreditsPage() {
 										{row.reason}
 									</td>
 									<td className="px-2 font-mono text-xs">{row.ticket_ref}</td>
-									<td className="px-2 font-mono text-xs">{row.created_at}</td>
+									<td className="px-2 font-mono text-xs">
+											{new Date(row.created_at).toLocaleString()}
+										</td>
 								</tr>
 							))
 						)}

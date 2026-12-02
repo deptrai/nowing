@@ -40,13 +40,17 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
 	if (session.status === "authenticated" && user && !user.is_superuser) {
 		return (
-			<div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
-				<h1 className="text-2xl font-semibold">{t("access_denied")}</h1>
-				<p className="text-muted-foreground">{t("access_denied_desc")}</p>
-				<Link href="/dashboard" className="text-sm text-primary underline">
-					{t("return_to_dashboard")}
-				</Link>
-			</div>
+			<>
+				{/* An impersonated (non-superuser) session must still be able to exit. */}
+				{session.isImpersonation && <ImpersonationBanner />}
+				<div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
+					<h1 className="text-2xl font-semibold">{t("access_denied")}</h1>
+					<p className="text-muted-foreground">{t("access_denied_desc")}</p>
+					<Link href="/dashboard" className="text-sm text-primary underline">
+						{t("return_to_dashboard")}
+					</Link>
+				</div>
+			</>
 		);
 	}
 

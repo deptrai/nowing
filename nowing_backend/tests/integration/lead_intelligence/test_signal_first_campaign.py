@@ -174,13 +174,15 @@ class TestSignalFirstCampaignPlanning:
         assert result.confidence_score < 50.0
 
     @pytest.mark.asyncio
-    async def test_orchestrator_execute_multi_source_with_campaign_spec(self) -> None:
+    async def test_orchestrator_execute_multi_source_with_campaign_spec(
+        self, db_session: AsyncSession, db_workspace: Workspace
+    ) -> None:
         """LeadGenOrchestrator should execute search from CampaignSpec and pre-filter raw records."""
         orchestrator = LeadGenOrchestrator()
 
         spec = CampaignSpec(
             name="IT Hiring in HCMC",
-            workspace_id=42,
+            workspace_id=db_workspace.id,
             signal_triggers=["hiring"],
             target_sources=["vn_jobs"],
             icp_criteria=ICPCriteria(
@@ -235,8 +237,9 @@ class TestSignalFirstCampaignPlanning:
 
         with patch.object(orchestrator.registry, "resolve_adapters_for_campaign", return_value=([mock_adapter], False)):
             result = await orchestrator.execute_multi_source_lead_gen(
-                workspace_id=42,
+                workspace_id=db_workspace.id,
                 campaign_spec=spec,
+                db_session=db_session,
             )
 
             assert isinstance(result, LeadGenOrchestratorResult)

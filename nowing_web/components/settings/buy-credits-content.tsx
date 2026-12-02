@@ -39,6 +39,7 @@ const formatUsd = (micros: number) => {
 
 export function BuyCreditsContent() {
 	const t = useTranslations("layout");
+	const tSettings = useTranslations("settings");
 	const params = useParams();
 	const workspaceId = getWorkspaceIdNumber(params) ?? 0;
 	const [quantity, setQuantity] = useState(5);
@@ -73,7 +74,7 @@ export function BuyCreditsContent() {
 				toast.error(error.message);
 				return;
 			}
-			toast.error(t("checkout_start_failed"));
+			toast.error(tSettings("checkout_start_failed"));
 		},
 	});
 

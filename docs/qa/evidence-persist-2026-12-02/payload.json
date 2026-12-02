@@ -1,0 +1,13 @@
+{
+  "name": "AnSang B2B — shop trầm & đồ thờ (HN)",
+  "query": "Shop trầm hương, cửa hàng nhang trầm, cửa hàng đồ thờ cúng có thông tin liên hệ tại Hà Nội",
+  "intent": "partner",
+  "product_type": "trầm hương",
+  "locations": ["Hà Nội"],
+  "target_keywords": ["trầm hương", "nhang trầm", "đồ thờ"],
+  "negative_keywords": ["tuyển dụng", "việc làm"],
+  "target_sources": [],
+  "smoke_test": false,
+  "limit": 8,
+  "adapter_timeout_seconds": 55
+}

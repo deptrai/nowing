@@ -198,6 +198,7 @@ function FilePathLink({ path, className }: { path: string; className?: string })
 	const openEditorPanel = useSetAtom(openEditorPanelAtom);
 	const params = useParams();
 	const electronAPI = useElectronAPI();
+	const t = useTranslations("chat");
 	const resolvedWorkspaceId = getWorkspaceIdNumber(params);
 
 	const { displayName, isFolder } = getVirtualPathDisplay(path);
@@ -246,7 +247,7 @@ function FilePathLink({ path, className }: { path: string; className?: string })
 						title: doc.title,
 					});
 				} catch {
-					toast.error("Document not found in knowledge base.");
+					toast.error(t("document_not_found_kb"));
 				}
 			})();
 		},

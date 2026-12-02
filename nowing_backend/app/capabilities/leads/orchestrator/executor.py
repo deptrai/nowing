@@ -29,7 +29,11 @@ def build_multi_source_lead_gen_executor() -> Callable[
             if isinstance(payload, MultiSourceLeadGenRequest)
             else MultiSourceLeadGenRequest.model_validate(payload)
         )
-        orchestrator = LeadGenOrchestrator()
+
+        from app.redis_client import get_redis_client
+
+        redis_client = await get_redis_client()
+        orchestrator = LeadGenOrchestrator(redis=redis_client)
 
         filters: dict[str, Any] = {}
         if req.locations:

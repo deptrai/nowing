@@ -1,5 +1,6 @@
 import { getRequestConfig } from "next-intl/server";
 import { cookies } from "next/headers";
+import { deepMergeMessages } from "@/lib/i18n-merge";
 import { routing } from "./routing";
 
 /**
@@ -22,9 +23,16 @@ export default getRequestConfig(async ({ requestLocale }) => {
 		locale = routing.defaultLocale;
 	}
 
+	// Partial locales (es/pt/hi/zh/ko) ship incomplete coverage — merge them on
+	// top of English so untranslated keys fall back instead of rendering raw
+	// `section.key` strings.
+	const en = (await import("../messages/en.json")).default;
+	const localized =
+		locale === "en" ? en : (await import(`../messages/${locale}.json`)).default;
+
 	return {
 		locale,
-		messages: (await import(`../messages/${locale}.json`)).default,
+		messages: deepMergeMessages(en, localized),
 		timeZone: "UTC",
 	};
 });

@@ -12,10 +12,12 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     Enum as SQLAlchemyEnum,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -474,6 +476,91 @@ class ExternalChatBinding(Base, TimestampMixin):
         Index("ix_external_chat_bindings_user_state", "user_id", "state"),
         Index("ix_external_chat_bindings_workspace_state", "workspace_id", "state"),
     )
+
+
+class ExternalChatEntitlement(Base, TimestampMixin):
+    """Per-binding DM quota wallet + drew cred-tier cache (Story 6.2).
+
+    ``credit_micros_balance`` here is the DM-quota wallet — deliberately
+    separate from ``User.credit_micros_balance`` (the LLM wallet).
+    ``tier``/``seeded_at`` cache the tier seeded from drew's
+    ``/api/hermes/cred-tier`` endpoint; ``tier IS NULL`` means unseeded.
+    """
+
+    __tablename__ = "external_chat_entitlements"
+    __allow_unmapped__ = True
+
+    id = Column(BigInteger, primary_key=True, index=True)
+    binding_id = Column(
+        BigInteger,
+        ForeignKey("external_chat_bindings.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    workspace_id = Column(
+        Integer,
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tier = Column(String(16), nullable=True)
+    seeded_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    used_today = Column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    daily_allowance = Column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    reset_date = Column(Date, nullable=False)
+    credit_micros_balance = Column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+    updated_at = Column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+        server_default=text("(now() AT TIME ZONE 'utc')"),
+    )
+
+    binding = relationship("ExternalChatBinding", foreign_keys=[binding_id])
+    workspace = relationship("Workspace", foreign_keys=[workspace_id])
+
+
+class DmTopupTransaction(Base, TimestampMixin):
+    """USDT top-up credit journal for the Hermes DM wallet (Story 6.6).
+
+    One row per BSC USDT transfer that drew verified on-chain and credited
+    into ``ExternalChatEntitlement.credit_micros_balance``. ``tx_hash``
+    is UNIQUE — the second layer of the idempotency contract (drew keeps
+    its own ``rc-topups.json`` dedupe). Inserted via ``pg_insert ...
+    on_conflict_do_nothing`` so a replayed hash never double-credits.
+    """
+
+    __tablename__ = "dm_topup_transactions"
+
+    id = Column(BigInteger, primary_key=True, index=True)
+    binding_id = Column(
+        BigInteger,
+        ForeignKey("external_chat_bindings.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    workspace_id = Column(
+        BigInteger,
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    peer_id = Column(String(64), nullable=False)
+    tx_hash = Column(String(66), nullable=False, unique=True)
+    pack_id = Column(String(32), nullable=False)
+    amount_micros = Column(BigInteger, nullable=False)
+    usdt_amount = Column(Numeric(30, 18), nullable=False)
+    balance_after = Column(BigInteger, nullable=True)
+
+    binding = relationship("ExternalChatBinding", foreign_keys=[binding_id])
+    workspace = relationship("Workspace", foreign_keys=[workspace_id])
 
 
 class ExternalChatInboundEvent(Base, TimestampMixin):

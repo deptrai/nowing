@@ -128,6 +128,16 @@ class MeetingMinutes(BaseModel, TimestampMixin):
     meeting_metadata = Column(
         "metadata", JSONB, nullable=False, default=dict, server_default="{}"
     )
+    # TimestampMixin only declares created_at; migration 233 also creates
+    # updated_at, and zero_publication's canonical column list requires it.
+    # Declared here so the fresh-DB create_all path matches the migration.
+    updated_at = Column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+        server_default=text("now()"),
+    )
 
 
 class Report(BaseModel, TimestampMixin):

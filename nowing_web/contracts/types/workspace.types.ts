@@ -189,7 +189,8 @@ export const updateWorkspaceLimitsRequest = z.object({
 });
 
 export const planDefinition = z.object({
-	id: z.string().optional(),
+	// Backend returns integer ids; coerce so consumers still see string.
+	id: z.coerce.string().optional(),
 	plan_tier: z.string(),
 	max_documents: z.number().nullable().optional(),
 	max_members: z.number().nullable().optional(),
@@ -226,7 +227,8 @@ export const subscriptionChange = z.object({
 	reversible_until: z.string().nullable().optional(),
 	payment_method_id: z.string().nullable().optional(),
 	created_at: z.string(),
-	updated_at: z.string(),
+	// Backend allows updated_at to be null on freshly created rows.
+	updated_at: z.string().nullable().optional(),
 });
 
 export const subscriptionChangeConflictDetail = z.object({
@@ -243,7 +245,8 @@ export const subscriptionChangeConflict = z.object({
 export const workspaceSubscriptionResponse = z.object({
 	current_plan: z.string().nullable(),
 	plan_definition: planDefinition.nullable().optional(),
-	effective_limits: getWorkspaceLimitsResponse,
+	// Backend sends resolved limits under `limits` (WorkspaceSubscriptionResponse).
+	limits: getWorkspaceLimitsResponse,
 	active_change: subscriptionChange.nullable().optional(),
 	pending_change: subscriptionChange.nullable().optional(),
 	available_plans: z.array(planDefinition),

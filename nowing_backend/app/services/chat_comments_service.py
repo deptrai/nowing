@@ -5,7 +5,7 @@ Service layer for chat comments and mentions.
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -866,6 +866,11 @@ async def get_user_mentions(
     Returns:
         MentionListResponse with mentions and total count
     """
+    # Mentions can reference threads the user did not create, so scope by
+    # workspace + owner; internal-service bypass covers cross-client threads.
+    await session.execute(
+        text("SELECT set_config('app.internal_service', 'true', true)")
+    )
     # Build query with joins for filtering by workspace_id
     query = (
         select(ChatCommentMention)

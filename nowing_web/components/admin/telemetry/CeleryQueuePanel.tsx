@@ -136,14 +136,14 @@ export default function CeleryQueuePanel({ tick }: CeleryQueuePanelProps) {
 								onClick={() => setConfirmQueue(null)}
 								className="rounded border px-3 py-2 text-sm hover:bg-slate-50"
 							>
-								Cancel
+								{t("cancel")}
 							</button>
 							<button
 								type="button"
 								onClick={() => purge(confirmQueue)}
 								className="rounded bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-700"
 							>
-								Purge
+								{t("purge")}
 							</button>
 						</div>
 					</div>

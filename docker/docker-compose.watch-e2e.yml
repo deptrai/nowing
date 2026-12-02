@@ -17,7 +17,9 @@ name: nowing-watch
 
 services:
   db:
-    image: pgvector/pgvector:pg17
+    build:
+      context: ./postgres
+    image: ${NOWING_POSTGRES_IMAGE:-nowing-postgres:pg17-vector-postgis}
     ports:
       - "5442:5432"
     volumes:

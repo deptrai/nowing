@@ -31,6 +31,7 @@ class MarginTelemetryMixin:
         """
         from app.db import Workspace
 
+        await self._mark_internal_service()
         window_hours = _clamp_window(window_hours)
         cutoff = self._cutoff(window_hours)
         granularity = self._granularity(window_hours)
