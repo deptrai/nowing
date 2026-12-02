@@ -1,0 +1,45 @@
+=== COMMIT a2a985d6b — renumber diff (5 files, 10 ins/10 del) ===
+
+    Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
+
+ .../{253_ensure_rls_policies.py => 258_ensure_rls_policies.py}        | 4 ++--
+ .../versions/{254_nowing_app_grants.py => 259_nowing_app_grants.py}   | 4 ++--
+ ..._usage_internal_service.py => 260_token_usage_internal_service.py} | 4 ++--
+ ...nal_chat_entitlements.py => 261_add_external_chat_entitlements.py} | 4 ++--
+ ..._add_dm_topup_transactions.py => 262_add_dm_topup_transactions.py} | 4 ++--
+ 5 files changed, 10 insertions(+), 10 deletions(-)
+
+=== full +/- lines (revision renumber only) ===
+-revision: str = "253"
+-down_revision: str | None = "252"
++revision: str = "258"
++down_revision: str | None = "253"
+-revision = "254"
+-down_revision = "253"
++revision = "259"
++down_revision = "258"
+-revision = "255"
+-down_revision = "254"
++revision = "260"
++down_revision = "259"
+-revision: str = "256"
+-down_revision: str | None = "255"
++revision: str = "261"
++down_revision: str | None = "260"
+-revision: str = "257"
+-down_revision: str | None = "256"
++revision: str = "262"
++down_revision: str | None = "261"
+
+=== cherry-pick map (new <- old, diffstat equal) ===
+e3bd1d2f2 <- 83c28f15a | SUBJ=OK | new: 1 file changed, 4 insertions(+) | old: 1 file changed, 4 insertions(+)
+cd871be81 <- 5b19a3556 | SUBJ=OK | new: 4 files changed, 404 insertions(+) | old: 4 files changed, 404 insertions(+)
+772124aa4 <- b74972c6a | SUBJ=OK | new: 6 files changed, 261 insertions(+), 1 deletion(-) | old: 6 files changed, 261 insertions(+), 1 deletion(-)
+e7ddc56ad <- a03128d2a | SUBJ=OK | new: 43 files changed, 622 insertions(+), 18 deletions(-) | old: 43 files changed, 622 insertions(+), 18 deletions(-)
+4dfef57e7 <- bf4cb5281 | SUBJ=OK | new: 12 files changed, 1573 insertions(+), 17 deletions(-) | old: 12 files changed, 1573 insertions(+), 17 deletions(-)
+6e4046d6d <- 7908205ed | SUBJ=OK | new: 6 files changed, 1055 insertions(+), 79 deletions(-) | old: 6 files changed, 1055 insertions(+), 79 deletions(-)
+e3f82ee92 <- 63b9938c0 | SUBJ=OK | new: 3 files changed, 487 insertions(+) | old: 3 files changed, 487 insertions(+)
+44f1f07f0 <- b8474ec41 | SUBJ=OK | new: 3 files changed, 550 insertions(+), 3 deletions(-) | old: 3 files changed, 550 insertions(+), 3 deletions(-)
+c6cdeb509 <- 768940a23 | SUBJ=OK | new: 2 files changed, 32 insertions(+), 4 deletions(-) | old: 2 files changed, 32 insertions(+), 4 deletions(-)
+2cf74d214 <- eae3ca4c0 | SUBJ=OK | new: 6 files changed, 779 insertions(+), 22 deletions(-) | old: 6 files changed, 779 insertions(+), 22 deletions(-)
+80203d26f <- 6f99f8183 | SUBJ=OK | new: 3279 files changed, 37542 insertions(+), 617722 deletions(-) | old: 3279 files changed, 37542 insertions(+), 617722 deletions(-)

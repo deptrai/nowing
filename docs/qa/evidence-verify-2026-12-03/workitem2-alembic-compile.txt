@@ -1,0 +1,22 @@
+=== develop tip: a2a985d6b9ae47fa659b7ce269d15c33de781ddc ===
+
+=== alembic heads (from alembic.script) ===
+heads: ['262']
+250 present
+251 present
+252 present
+253 present
+258 present
+259 present
+260 present
+261 present
+262 present
+
+=== chain from 262 back ===
+262 <- 261 <- 260 <- 259 <- 258 <- 253 <- 252 <- 251 <- 250 <- 249 ...
+
+=== duplicate revision count (uniq -c) ===
+(none printed = no duplicate)
+
+=== compileall ===
+exit=0

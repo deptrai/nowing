@@ -1,0 +1,29 @@
+=== TEST RUN: develop tip a2a985d6b, 2026-12-03 ~03:48 ICT ===
+TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5434/qa_develop_a2a985d6b
+(container nowing-deps-db-1; separate DB qa_develop_a2a985d6b — NOT the shared 'nowing' db)
+
+    class PromptRead(BaseModel):
+
+.venv/lib/python3.12/site-packages/discord/player.py:30
+  /Users/luisphan/Documents/GitHub/nowing/nowing_backend/.venv/lib/python3.12/site-packages/discord/player.py:30: DeprecationWarning: 'audioop' is deprecated and slated for removal in Python 3.13
+    import audioop
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+90 passed, 13 warnings in 7.03s
+
+=== post-run: test DB got schema, main db untouched ===
+ tables 
+--------
+    141
+(1 row)
+
+        entitlements        |        topups         
+----------------------------+-----------------------
+ external_chat_entitlements | dm_topup_transactions
+(1 row)
+
+ main_db_tables 
+----------------
+            138
+(1 row)
+
