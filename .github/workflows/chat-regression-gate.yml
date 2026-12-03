@@ -83,7 +83,7 @@ env:
 jobs:
   chat-regression-gate:
     name: Chat regression benchmark
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - name: Checkout code

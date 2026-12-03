@@ -21,7 +21,7 @@ permissions:
 jobs:
   chainlens-research-mutation:
     name: Full Package Mutation Gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write  # actions/cache saves the uv/venv cache

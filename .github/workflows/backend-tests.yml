@@ -18,7 +18,7 @@ concurrency:
 jobs:
   unit-tests:
     name: Unit Tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event.pull_request.draft == false
     env:
       EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
@@ -63,7 +63,7 @@ jobs:
 
   integration-tests:
     name: Integration Tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event.pull_request.draft == false
     env:
       EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
@@ -127,7 +127,7 @@ jobs:
 
   migration-downgrade-smoke:
     name: Migration Downgrade Smoke
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event.pull_request.draft == false
 
     services:
@@ -181,7 +181,7 @@ jobs:
 
   test-gate:
     name: Test Gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: [unit-tests, integration-tests, migration-downgrade-smoke]
     if: always()
     permissions: {}

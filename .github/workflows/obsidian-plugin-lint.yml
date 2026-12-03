@@ -29,7 +29,7 @@ concurrency:
 jobs:
   lint:
     name: Lint and build Obsidian plugin
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: nowing_obsidian

@@ -39,7 +39,7 @@ permissions:
 jobs:
   mutation-gate-24-3:
     name: Mutation gate 24.3 - ${{ matrix.service }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write  # save uv cache and upload mutation artifacts

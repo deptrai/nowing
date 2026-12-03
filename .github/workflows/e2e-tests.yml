@@ -21,7 +21,7 @@ permissions:
 jobs:
   e2e:
     name: Journey
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event.pull_request.draft == false
     timeout-minutes: 30
 
