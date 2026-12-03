@@ -2,7 +2,7 @@ name: E2E Tests
 
 on:
   pull_request:
-    branches: [main, dev]
+    branches: [main, develop]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'nowing_web/**'
@@ -21,9 +21,9 @@ permissions:
 jobs:
   e2e:
     name: Journey
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event.pull_request.draft == false
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     env:
       # Test user that the backend creates via /auth/register before Playwright runs.

@@ -49,7 +49,7 @@ permissions:
 jobs:
   harness-check:
     name: Eval harness check (mock)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     timeout-minutes: 15
 
@@ -87,7 +87,7 @@ jobs:
 
   live-gate:
     name: Jev live eval gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'workflow_dispatch'
     timeout-minutes: 60
 

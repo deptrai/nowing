@@ -2,7 +2,7 @@ name: Backend Tests
 
 on:
   pull_request:
-    branches: [main, dev]
+    branches: [main, develop]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'nowing_backend/**'
@@ -18,7 +18,7 @@ concurrency:
 jobs:
   unit-tests:
     name: Unit Tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event.pull_request.draft == false
     env:
       EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
@@ -63,7 +63,7 @@ jobs:
 
   integration-tests:
     name: Integration Tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event.pull_request.draft == false
     env:
       EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
@@ -76,7 +76,7 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: nowing_test
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres -d nowing_test"
           --health-interval 10s
@@ -120,14 +120,14 @@ jobs:
       - name: Run integration tests
         working-directory: nowing_backend
         env:
-          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/nowing_test
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/nowing_test
           SECRET_KEY: ci-test-secret-key-not-for-production
           ETL_SERVICE: DOCLING
         run: uv run pytest -m integration
 
   migration-downgrade-smoke:
     name: Migration Downgrade Smoke
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event.pull_request.draft == false
 
     services:
@@ -138,7 +138,7 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: nowing_test
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres -d nowing_test"
           --health-interval 10s
@@ -172,7 +172,7 @@ jobs:
       - name: Alembic downgrade roundtrip (head → -1 → head)
         working-directory: nowing_backend
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/nowing_test
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/nowing_test
           SECRET_KEY: ci-test-secret-key-not-for-production
         run: |
           uv run alembic upgrade head
@@ -181,7 +181,7 @@ jobs:
 
   test-gate:
     name: Test Gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: [unit-tests, integration-tests, migration-downgrade-smoke]
     if: always()
     permissions: {}

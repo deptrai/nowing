@@ -47,7 +47,7 @@ permissions:
 jobs:
   release-gate:
     name: Live memory recall measurement and ship gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     environment: memory-recall-eval
     env:
       NOWING_API_BASE: ${{ secrets.NOWING_API_BASE }}

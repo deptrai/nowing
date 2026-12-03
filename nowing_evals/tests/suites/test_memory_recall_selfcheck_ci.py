@@ -313,8 +313,14 @@ def test_release_gate_isolates_eval_data_dir_per_run_attempt():
 
     doc = yaml.safe_load(text)
     runs = [str(step.get("run", "")) for job in doc["jobs"].values() for step in job["steps"]]
+    # In shell steps the run id/attempt are the env vars GITHUB_RUN_ID and
+    # GITHUB_RUN_ATTEMPT (the `github.*` expression form only exists inside
+    # `${{ }}`), so accept either spelling for each token.
     assert any(
-        "EVAL_DATA_DIR=" in r and "github.run_id" in r and "github.run_attempt" in r for r in runs
+        "EVAL_DATA_DIR=" in r
+        and ("github.run_id" in r or "GITHUB_RUN_ID" in r)
+        and ("github.run_attempt" in r or "GITHUB_RUN_ATTEMPT" in r)
+        for r in runs
     ), "expected a step computing EVAL_DATA_DIR from the run id + run attempt"
 
 
