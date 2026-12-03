@@ -43,10 +43,16 @@ nowing_evals/.pytest_cache/
 nowing_evals/runs/
 nowing_evals/reports/
 nowing_evals/eval_results/
-nowing_evals/data/
+nowing_evals/data/*
+# Golden cassettes for the hermetic lead-extraction gate (Story 26.7) ARE tracked.
+!nowing_evals/data/lead_extraction/
+nowing_evals/data/lead_extraction/*
+!nowing_evals/data/lead_extraction/regression/
+nowing_evals/data/lead_extraction/regression/*
+!nowing_evals/data/lead_extraction/regression/cassettes/
 **/cassettes/
 **/cassettes/*
-**/cassettes/**
+!nowing_evals/data/lead_extraction/regression/cassettes/**
 
 # Temporary debug scripts and screenshots in root/sessions
 mcp-*.js
