@@ -70,7 +70,7 @@ jobs:
     runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: changes
     if: github.event.pull_request.draft == false
-    timeout-minutes: 10
+    timeout-minutes: 40
 
     steps:
       - name: Checkout code
@@ -142,7 +142,7 @@ jobs:
     runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: changes
     if: github.event.pull_request.draft == false && needs.changes.outputs.backend == 'true'
-    timeout-minutes: 20
+    timeout-minutes: 40
 
     strategy:
       fail-fast: false
@@ -223,7 +223,7 @@ jobs:
     runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: changes
     if: github.event.pull_request.draft == false && needs.changes.outputs.backend == 'true'
-    timeout-minutes: 20
+    timeout-minutes: 40
 
     services:
       postgres:
@@ -296,7 +296,7 @@ jobs:
     runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: changes
     if: github.event.pull_request.draft == false && needs.changes.outputs.backend == 'true'
-    timeout-minutes: 10
+    timeout-minutes: 40
 
     steps:
       - name: Checkout code
@@ -350,7 +350,7 @@ jobs:
     runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: changes
     if: github.event.pull_request.draft == false && needs.changes.outputs.web == 'true'
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout code

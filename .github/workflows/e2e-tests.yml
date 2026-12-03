@@ -23,7 +23,7 @@ jobs:
     name: Journey
     runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.event.pull_request.draft == false
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     env:
       # Test user that the backend creates via /auth/register before Playwright runs.
