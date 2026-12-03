@@ -4,7 +4,7 @@ PO: NowingPO. Phạm vi: đưa branch `feature/fix-batch-persist-credit-assignee
 staging server **epsilon** (Dokploy staging, project `nowing` / env `staging`)
 và test full pipeline lead-generation end-to-end trước khi merge.
 
-> Repo là open-source public — tài liệu này cố ý **không chứa secret/password**.
+> Repo public trên GitHub — tài liệu này cố ý **không chứa secret/password**.
 > Mọi giá trị nhạy cảm đặt trong env của Dokploy, không commit.
 
 ---
