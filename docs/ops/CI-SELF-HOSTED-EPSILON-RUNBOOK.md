@@ -84,14 +84,29 @@ warm GitHub runners; cold self-hosted runs time out. After caches warm
 
 ### 4b. Job-level samples (PR #17, 2026-12-03)
 
-| Gate | Job | Result | Wall |
-|---|---|---|---|
-| Code Quality | Security Scan | success | 9m40s |
-| Memory Recall | recall gate + MCP contract | failure (pre-existing test bug) | ~13m |
-| Backend | Integration Tests | failed to initialize containers | ~25m then hung |
-| E2E | Journey | Build & start backend stack | >55m, never finished |
+Green on epsilon (real run ids in the PR comments):
 
-Two more problems surfaced while running for real:
+| Gate | Job | Result | Wall | Runner |
+|---|---|---|---|---|
+| Test Pipeline | Detect Changes | success | 0m48s | epsilon-nowing-01 |
+| Test Pipeline | Backend Unit Tests (Shard 4) | started, cancelled by us | 1m00s | epsilon-nowing-01 |
+| Code Quality | Security Scan | success | 9m40s | epsilon-nowing-01 |
+| Code Quality | Quality Gate (aggregate) | success | 0m20s | epsilon-nowing-02 |
+| Code Quality | Frontend Quality | success (2m53s) | 2m53s | epsilon-nowing-02 |
+| Code Quality | Docs / README Drift | failure → fixed, then success | 3m24s | epsilon-nowing-02 |
+| Obsidian | Lint and build | success | 14m43s | epsilon-nowing-02 |
+| Memory Recall | recall gate + MCP contract | failure → fixed, then success | 1m27s (warm) | epsilon-nowing-02 |
+
+Red / stalled, with root cause:
+
+| Gate | Symptom | Cause |
+|---|---|---|
+| E2E `Journey` | stuck at "Set up Docker Buildx" / "Build & start backend stack" for 30–55m | epsilon I/O (4c) |
+| Backend `Integration Tests` | `Initialize containers` → port collision, then containers never healthy | shared docker host (fixed: ephemeral ports) + I/O |
+| `mutation-gate-24.3` | stuck in `Initialize containers` 10m+ | same |
+| `lead-extraction-regression-gate` | `FileNotFoundError: Cassette not found: lead-101.sse.jsonl` | 20 of 150 default cases (lead-131…150) have no cassette on develop — repo bug |
+
+Three more problems surfaced while running for real:
 
 1. **`dev` branch never existed.** `test.yml`, `backend-tests.yml`,
    `code-quality.yml`, `e2e-tests.yml` triggered on `[main, dev]`, so PRs into
@@ -102,26 +117,46 @@ Two more problems surfaced while running for real:
    second time containers came up but never became healthy). Fixed: publish on
    an ephemeral host port and read it from
    `${{ job.services.postgres.ports['5432'] }}`.
+3. **Docs / README Drift Check red since 2026-12-02** on a
+   forbidden positioning phrase in:
+   `docs/ops/DEPLOY-PLAN-staging-epsilon-2026-12-02.md` — reworded to
+   "public on GitHub".
+   — fixed to "public on GitHub".
 
-### 4c. epsilon disk saturation (open, blocks heavy gates)
+### 4c. epsilon disk saturation (open, blocks docker-heavy gates)
 
-Load average above 700 with <4% CPU utilization — the queue is **I/O wait**,
-not compute. Evidence gathered 05:45–05:55 UTC:
+By 07:10 UTC the diagnosis firmed up — this is a **disk write-throughput
+fault**, not CI load that we caused:
 
-- `vmstat` shows `wa` 26–33% with ~740 processes in `D` state, almost all
-  `runc` / `sh` / shell children of docker exec calls.
-- `sdb` (the single LVM PV backing `/var/lib/docker`) at **92% utilization**,
-  60 write ops/s, 6.7 MB/s.
-- Kernel: `dockerd blocked for more than 368/491 seconds` (`hung_task`).
-- `dockerd` has written **320 GB** lifetime; `systemd` journal 112 GB.
-- Logs (152 MB journal) and free space (59 GB of 217 GB, **0 bytes PV free**)
-  are not the cause; it is saturated write throughput on one disk shared by
-  86 running containers plus 3+ teams' CI.
+| Probe | Result | Where |
+|---|---|---|
+| `dd` 512 MB `conv=fdatasync` | **4.4 MB/s** (122 s) | `/tmp` (= `/` on sdb) |
+| `dd` 1 GB buffered, no fsync | 100 MB/s | same |
+| 20 × 4 KB write+fsync | 18–34 s | same |
+| `sync` after dirty pages | 5 s | same |
+| `fstrim` | no measurable change | same |
+| `sdb` util | 92–97% | single LVM PV → `/` and `/var/lib/docker` |
+| SMART | 0 reallocated, 0 pending, 2526 h | healthy |
+| VG free | **0 bytes** | root LV already maxed |
 
-Consequence: jobs that build docker images on the box (`e2e-tests`,
-`backend-tests` integration with service containers, `chaos-gate`) effectively
-stall. Until this is resolved, treat them as schedule-only or move their
-docker work off epsilon.
+Buffered write is fine; **sync/direct write collapses to ~4 MB/s** — an SSD
+queueing/contention fault on that single device, shared by 86 containers, the
+journal, and three teams' CI. Load average rose to 2800 with `procs_running`
+of 2 and <10% CPU: it is all I/O wait.
+
+Consequences observed: `e2e-tests` Journey sat at "Set up Docker Buildx" for
+30 min; `backend-tests` Integration Tests at "Initialize containers" for 41
+min; `mutation-gate-24.3` at the same step for 10 min+. Gates without docker
+builds stay green but slow (obsidian lint 14m43s cold, memory-recall 1m27s warm,
+security scan 9m40s).
+
+Mitigation applied during the incident: cancelled the docker-heavy gates by
+hand so the queue did not keep hammering the disk, and stopped adding runner
+parallelism (2 runners is already more than the disk can feed).
+
+Decision needed (§8): move `/var/lib/docker` to a second device, add an LVM
+PV/expand the VG, or run docker-gate jobs on a box whose disk is healthy.
+Until then, docker-heavy gates are **not reliable on epsilon**.
 
 ## 5. Operations
 
@@ -185,14 +220,29 @@ ssh epsilon 'for s in actions.runner.deptrai-nowing.*.service; do sudo systemctl
 3. **Disk saturation on epsilon blocks docker-heavy gates** (4c). Not a
    nowing-config issue; needs disk work or a separate box — **escalated to
    Luis / ChainOps**.
-4. One PR-blocking gate is red for a **pre-existing bug on develop**, not the
-   migration: `nowing_evals/tests/suites/test_memory_recall_selfcheck_ci.py::
-   test_release_gate_isolates_eval_data_dir_per_run_attempt` asserts a step in
-   `memory-recall-release-gate.yml` computes `EVAL_DATA_DIR` from
-   `github.run_id`; the workflow now uses `${GITHUB_RUN_ID}` shell vars, so the
-   literal check fails (the `skipif` guard only checks `github.run_attempt`).
-   Fix the assertion (or the workflow) in a separate PR — flagged for QA.
-5. Release path (group C) still dead without GitHub billing — Luis decision.
-6. deploy staging/prod: NOT GitHub-Actions based — Dokploy on epsilon builds
+4. **Fixed in-branch** — `test_memory_recall_selfcheck_ci::
+   test_release_gate_isolates_eval_data_dir_per_run_attempt` failed on every
+   develop run because it looked for `github.run_id` inside a shell `run:` step
+   where only `${GITHUB_RUN_ID}` can appear. It now accepts either spelling;
+   memory-recall-gate is green (1m27s warm).
+5. **Open repo bug** — `lead-extraction-regression-gate` fails with
+   `Cassette not found: lead-101.sse.jsonl`: 20 of the 150 default cases
+   (lead-131…150) have no cassette committed on develop. Needs the missing
+   recordings, not a CI fix. QA to triage.
+6. Release path (group C) still dead without GitHub billing — Luis decision.
+7. deploy staging/prod: NOT GitHub-Actions based — Dokploy on epsilon builds
    from git directly (autoDeploy=false, manual). No migration needed; optional
    cd-poller like chainlens/vibe-trading can be added later.
+
+## 8. Decisions for Luis
+
+1. **epsilon disk** (blocks group B heavy gates + `e2e`/integration):
+   (a) move `/var/lib/docker` to another device — currently only sda (3.6 TB,
+   rotational, 0% used!) and sdb (the failing SSD) exist — **cheapest**:
+   put docker on sda and leave `/` on sdb;
+   (b) replace/expand the SSD;
+   (c) run docker gates elsewhere. Recommendation: (a).
+2. **Merge** `chore/ci-self-hosted-epsilon` → `develop` (gates green above).
+3. **Release path** for group C: refill GitHub billing, or approve migrating
+   `docker-build` to epsilon (x64 only) later.
+4. **Lead-extraction cassettes**: record the 20 missing cases (owner: QA).
