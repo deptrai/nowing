@@ -82,6 +82,47 @@ average to **140+ on 24 cores** — machine became SSH-unresponsive for minutes.
 warm GitHub runners; cold self-hosted runs time out. After caches warm
 (actions/cache works on self-hosted), times drop sharply.
 
+### 4b. Job-level samples (PR #17, 2026-12-03)
+
+| Gate | Job | Result | Wall |
+|---|---|---|---|
+| Code Quality | Security Scan | success | 9m40s |
+| Memory Recall | recall gate + MCP contract | failure (pre-existing test bug) | ~13m |
+| Backend | Integration Tests | failed to initialize containers | ~25m then hung |
+| E2E | Journey | Build & start backend stack | >55m, never finished |
+
+Two more problems surfaced while running for real:
+
+1. **`dev` branch never existed.** `test.yml`, `backend-tests.yml`,
+   `code-quality.yml`, `e2e-tests.yml` triggered on `[main, dev]`, so PRs into
+   `develop` (the branch this team actually lands work on) ran **nothing**.
+   Fixed to `[main, develop]`.
+2. **Service containers bound fixed host port 5432** and collided on the shared
+   docker host (`Bind for 0.0.0.0:5432 failed: port is already allocated`, and a
+   second time containers came up but never became healthy). Fixed: publish on
+   an ephemeral host port and read it from
+   `${{ job.services.postgres.ports['5432'] }}`.
+
+### 4c. epsilon disk saturation (open, blocks heavy gates)
+
+Load average above 700 with <4% CPU utilization — the queue is **I/O wait**,
+not compute. Evidence gathered 05:45–05:55 UTC:
+
+- `vmstat` shows `wa` 26–33% with ~740 processes in `D` state, almost all
+  `runc` / `sh` / shell children of docker exec calls.
+- `sdb` (the single LVM PV backing `/var/lib/docker`) at **92% utilization**,
+  60 write ops/s, 6.7 MB/s.
+- Kernel: `dockerd blocked for more than 368/491 seconds` (`hung_task`).
+- `dockerd` has written **320 GB** lifetime; `systemd` journal 112 GB.
+- Logs (152 MB journal) and free space (59 GB of 217 GB, **0 bytes PV free**)
+  are not the cause; it is saturated write throughput on one disk shared by
+  86 running containers plus 3+ teams' CI.
+
+Consequence: jobs that build docker images on the box (`e2e-tests`,
+`backend-tests` integration with service containers, `chaos-gate`) effectively
+stall. Until this is resolved, treat them as schedule-only or move their
+docker work off epsilon.
+
 ## 5. Operations
 
 ### Check runner status
@@ -133,14 +174,25 @@ ssh epsilon 'for s in actions.runner.deptrai-nowing.*.service; do sudo systemctl
 
 ## 7. Known issues / open items
 
-1. Only runner `epsilon-nowing-01` live at migration time; jobs serialize
-   (test.yml alone has 9 jobs). Runner 02 setup interrupted by the load spike.
+1. Two runners live (`epsilon-nowing-01`, `-02`). `test.yml` alone has 9
+   jobs; a single push queued 4 test jobs and the queue passed 44 min.
+   Mitigation: every workflow already carries a concurrency group on its ref
+   with `cancel-in-progress` (a new push supersedes the old run). Raising to
+   3–4 runners is not advised on this disk — see 4c.
 2. Cold-cache runs hit workflow `timeout-minutes` (observed: Lint cancelled at
-   exactly 10min). Warm-cache re-runs expected to pass; if not, raise timeouts
-   in test.yml/backend-tests.yml.
-3. epsilon capacity: multiple teams' CI + Dokploy staging share the box.
-   Need coordination (ChainOps) or a dedicated CI box — **escalated to Luis**.
-4. Release path (group C) still dead without GitHub billing — Luis decision.
-5. deploy staging/prod: NOT GitHub-Actions based — Dokploy on epsilon builds
+   exactly 10min before the bump). Ceilings raised: lint/unit/integration/
+   contract 40m, frontend-build 25m, e2e 45m.
+3. **Disk saturation on epsilon blocks docker-heavy gates** (4c). Not a
+   nowing-config issue; needs disk work or a separate box — **escalated to
+   Luis / ChainOps**.
+4. One PR-blocking gate is red for a **pre-existing bug on develop**, not the
+   migration: `nowing_evals/tests/suites/test_memory_recall_selfcheck_ci.py::
+   test_release_gate_isolates_eval_data_dir_per_run_attempt` asserts a step in
+   `memory-recall-release-gate.yml` computes `EVAL_DATA_DIR` from
+   `github.run_id`; the workflow now uses `${GITHUB_RUN_ID}` shell vars, so the
+   literal check fails (the `skipif` guard only checks `github.run_attempt`).
+   Fix the assertion (or the workflow) in a separate PR — flagged for QA.
+5. Release path (group C) still dead without GitHub billing — Luis decision.
+6. deploy staging/prod: NOT GitHub-Actions based — Dokploy on epsilon builds
    from git directly (autoDeploy=false, manual). No migration needed; optional
    cd-poller like chainlens/vibe-trading can be added later.
