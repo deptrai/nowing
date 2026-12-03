@@ -104,7 +104,7 @@ Red / stalled, with root cause:
 | E2E `Journey` | stuck at "Set up Docker Buildx" / "Build & start backend stack" for 30–55m | epsilon I/O (4c) |
 | Backend `Integration Tests` | `Initialize containers` → port collision, then containers never healthy | shared docker host (fixed: ephemeral ports) + I/O |
 | `mutation-gate-24.3` | stuck in `Initialize containers` 10m+ | same |
-| `lead-extraction-regression-gate` | `FileNotFoundError: Cassette not found: lead-101.sse.jsonl` | 20 of 150 default cases (lead-131…150) have no cassette on develop — repo bug |
+| `lead-extraction-regression-gate` | `FileNotFoundError: Cassette not found: lead-101…` | 50/150 cassettes were gitignored — fixed in `f2606ab8e` |
 
 Three more problems surfaced while running for real:
 
@@ -225,10 +225,17 @@ ssh epsilon 'for s in actions.runner.deptrai-nowing.*.service; do sudo systemctl
    develop run because it looked for `github.run_id` inside a shell `run:` step
    where only `${GITHUB_RUN_ID}` can appear. It now accepts either spelling;
    memory-recall-gate is green (1m27s warm).
-5. **Open repo bug** — `lead-extraction-regression-gate` fails with
-   `Cassette not found: lead-101.sse.jsonl`: 20 of the 150 default cases
-   (lead-131…150) have no cassette committed on develop. Needs the missing
-   recordings, not a CI fix. QA to triage.
+5. **Fixed in-branch `f2606ab8e`** — `lead-extraction-regression-gate` failed
+   with `Cassette not found: lead-101.sse.jsonl`. Root cause was wider than the
+   first read: `.gitignore` lines 46-49 ignored `nowing_evals/data/` and
+   `**/cassettes/`, so only lead-001…100 were ever committed — **50 of 150**
+   cases had no cassette in git (101…150 on a clean checkout; 131…150 even on
+   the dev laptop). Local-dirty disks hid this for months; the first clean
+   runner checkout exposed it. Fix: .gitignore now re-includes
+   `nowing_evals/data/lead_extraction/regression/cassettes/**` and the 50
+   deterministic cassettes are committed (body == case's expected_* values).
+   Verified from a clean clone ON epsilon: 150 cases, F1 1.0, hallucination
+   0.0, MST 1.0 → PASS. Old debt, not a migration break.
 6. Release path (group C) still dead without GitHub billing — Luis decision.
 7. deploy staging/prod: NOT GitHub-Actions based — Dokploy on epsilon builds
    from git directly (autoDeploy=false, manual). No migration needed; optional
