@@ -233,7 +233,7 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: nowing_test
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres -d nowing_test"
           --health-interval 10s
@@ -277,7 +277,7 @@ jobs:
       - name: Run integration tests
         working-directory: nowing_backend
         env:
-          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/nowing_test
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/nowing_test
           SECRET_KEY: ci-test-secret-key-not-for-production
           ETL_SERVICE: DOCLING
         run: |
