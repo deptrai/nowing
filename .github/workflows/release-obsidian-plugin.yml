@@ -26,7 +26,7 @@ permissions:
 jobs:
   build-and-release:
     name: Build and release Obsidian plugin
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: write  # mirror manifest/versions and create GitHub release
     defaults:

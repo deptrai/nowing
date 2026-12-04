@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - dev
     tags:
       - 'v*'
       - 'beta-v*'
@@ -27,7 +26,7 @@ permissions:
 
 jobs:
   compute_version:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/beta-v')
     outputs:
       new_tag: ${{ steps.tag_version.outputs.next_version }}
@@ -103,14 +102,21 @@ jobs:
   build:
     needs: compute_version
     if: always() && (needs.compute_version.result == 'success' || needs.compute_version.result == 'skipped')
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     permissions:
       packages: write
       contents: read
     strategy:
       fail-fast: false
+      # Serialize: epsilon is a shared host with a tight disk. Parallel cuda
+      # legs (15-25G peak each) would fill /var/lib/docker and hurt every
+      # other tenant on the box.
+      max-parallel: 1
       matrix:
-        platform: [linux/amd64, linux/arm64]
+        # amd64 only — Luis's rule (2026-12-05): never paid GitHub Actions,
+        # always buildx on epsilon. epsilon is x64 with no qemu binfmt, so
+        # arm64 images are suspended until owned ARM hardware exists.
+        platform: [linux/amd64]
         image: [backend, web]
         variant: [cpu, cuda, cuda126]
         exclude:
@@ -121,10 +127,6 @@ jobs:
         include:
           - platform: linux/amd64
             suffix: amd64
-            os: ubuntu-latest
-          - platform: linux/arm64
-            suffix: arm64
-            os: ubuntu-24.04-arm
           - image: backend
             name: nowing-backend
             context: ./nowing_backend
@@ -176,13 +178,17 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
-      - name: Free up disk space
+      - name: Disk guard (shared epsilon host)
         run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /usr/local/share/boost
-          sudo rm -rf "$AGENT_TOOLSDIRECTORY" || true
-          docker system prune -af
+          # Never `docker system prune -af` here: the docker daemon is shared
+          # with Dokploy/chainlens/medirus/drew workloads. Instead fail fast
+          # when the disk cannot safely hold this leg's build cache.
+          avail=$(df --output=avail -BG /var/lib/docker 2>/dev/null | tail -1 | tr -dc '0-9' || echo 0)
+          echo "disk avail on /var/lib/docker: ${avail}G"
+          if [ "${avail:-0}" -lt 30 ]; then
+            echo "::error::Less than 30G free on the docker host — aborting before this heavy build to protect the shared epsilon disk. Clean up or wait for the docker-root migration to sda."
+            exit 1
+          fi
 
       - name: Build and push by digest ${{ matrix.name }} (${{ matrix.variant }}, ${{ matrix.suffix }})
         id: build
@@ -221,10 +227,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Release gate: require both arches for every variant, else block publishing.
+  # Release gate: require the arch digest for every variant, else block publishing.
+  # (Single-arch since 2026-12-05 — amd64-only buildx on epsilon, arm64 suspended.)
   # Release-only; skipped on dev so the tolerant create_manifest path is kept.
   verify_digests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: [compute_version, build]
     if: ${{ always() && needs.compute_version.result == 'success' && needs.compute_version.outputs.new_tag != '' }}
     steps:
@@ -240,11 +247,11 @@ jobs:
           fail=0
           check() {
             c=$(find /tmp/digests -type f -path "*/digests-$1-*/*" 2>/dev/null | wc -l | tr -d ' ')
-            if [ "$c" -lt 2 ]; then
-              echo "::error::$1 has $c/2 arch digests — blocking release"
+            if [ "$c" -lt 1 ]; then
+              echo "::error::$1 has $c/1 arch digests — blocking release"
               fail=1
             else
-              echo "OK: $1 ($c/2)"
+              echo "OK: $1 ($c/1)"
             fi
           }
           check backend-cpu
@@ -254,7 +261,7 @@ jobs:
           [ "$fail" -eq 0 ] || exit 1
 
   create_manifest:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: [compute_version, build, verify_digests]
     if: ${{ !cancelled() && needs.verify_digests.result != 'failure' }}
     permissions:
@@ -302,8 +309,8 @@ jobs:
         run: |
           count=$(find /tmp/digests -type f 2>/dev/null | wc -l | tr -d ' ')
           echo "digest_count=$count" >> "$GITHUB_OUTPUT"
-          if [ "$count" -lt 2 ]; then
-            echo "::warning::$MATRIX_VARIANT: $count/2 digests, skipping merge"
+          if [ "$count" -lt 1 ]; then
+            echo "::warning::$MATRIX_VARIANT: $count/1 digests, skipping merge"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -385,7 +392,7 @@ jobs:
 
   # Push the git tag only after build, gate, and manifest publish all succeed.
   finalize_release:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.NOWING_RUNNER || 'ubuntu-latest' }}
     needs: [compute_version, create_manifest]
     if: ${{ success() && needs.compute_version.outputs.new_tag != '' && needs.compute_version.outputs.is_release_tag != 'true' }}
     permissions:
