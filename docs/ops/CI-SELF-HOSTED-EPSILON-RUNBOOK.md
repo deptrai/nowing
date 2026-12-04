@@ -42,17 +42,21 @@ via variable `NOWING_RUNNER`.
 | memory-recall-release-gate.yml | dispatch only | hits live backend, manual |
 | chat-regression-gate.yml | dispatch only | manual |
 
-### Group C — stays GitHub-hosted (needs GitHub infra; currently broken until billing refilled)
-| Workflow | Why |
-|---|---|
-| docker-build.yml | buildx multi-arch, pushes GHCR |
-| desktop-release.yml | matrix macOS/Windows signing + notarize |
-| release-obsidian-plugin.yml | creates GitHub release |
-| notary-status.yml | macos-latest only |
+### Group C — buildx-on-epsilon migration (Luis rule 2026-12-05)
 
-**Consequence: releases are blocked until either (1) deptrai billing refilled,
-or (2) a later migration of docker-build onto epsilon buildx (x64 only — arm64
-needs qemu, slow). Luis must decide.**
+**Luis's hard rule (2026-12-05, org memory): never pay for GitHub Actions,
+always build on epsilon self-hosted buildx.** Applied:
+
+| Workflow | Status 2026-12-05 |
+|---|---|
+| docker-build.yml | **MIGRATED** — all jobs on `vars.NOWING_RUNNER`; amd64-only matrix (arm64 suspended: no qemu on epsilon, emulated torch builds impractical); `max-parallel: 1` + 30G disk guard instead of `docker system prune -af` (the docker daemon is shared with Dokploy/chainlens/medirus/drew — a full prune would nuke their images); digest gate relaxed 2-arch → 1-arch |
+| release-obsidian-plugin.yml | **MIGRATED** — runs-on var (plain node build, no docker) |
+| desktop-release.yml | **NOT migratable** — matrix needs macOS + Windows runners (electron signing/notarize); epsilon is Linux. Needs owned mac/win hardware or a macOS runner — open decision for Luis |
+| notary-status.yml | **NOT migratable** — `xcrun notarytool` is macOS-only; manual diagnostic, "safe to delete after diagnosis" per file header |
+
+**Consequence Luis should know:** GHCR images become amd64-only. Apple Silicon
+/ ARM VPS self-hosters lose prebuilt arm64 images until owned ARM hardware
+exists. Dokploy deploys are unaffected (they build from git, not GHCR).
 
 ## 3. Security posture (public repo!)
 
@@ -250,6 +254,11 @@ ssh epsilon 'for s in actions.runner.deptrai-nowing.*.service; do sudo systemctl
    (b) replace/expand the SSD;
    (c) run docker gates elsewhere. Recommendation: (a).
 2. **Merge** `chore/ci-self-hosted-epsilon` → `develop` (gates green above).
-3. **Release path** for group C: refill GitHub billing, or approve migrating
-   `docker-build` to epsilon (x64 only) later.
+3. **Release path** for group C: **DECIDED 2026-12-05** — Luis: "không bao
+   giờ chọn GH actions, luôn chọn buildx epsilon". docker-build +
+   release-obsidian-plugin migrated (see §2 Group C). Open follow-ups:
+   (a) first real matrix run must measure disk peak — cuda legs estimate
+   15-25G each against ~26G free, the 30G disk guard aborts before danger;
+   (b) desktop-release/notary-status need non-Linux runners — Luis decision;
+   (c) arm64 images suspended until owned ARM hardware.
 4. **Lead-extraction cassettes**: record the 20 missing cases (owner: QA).
